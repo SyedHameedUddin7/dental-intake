@@ -24,11 +24,6 @@ on:
         required: true
         type: string
         default: ''
-      skip_preflight:
-        description: 'Skip the double-booking pre-flight check (not recommended)'
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: migrate-production
@@ -75,8 +70,14 @@ jobs:
 
       # Read-only. A single SELECT; see the header of the .sql file. It is run
       # BEFORE any migration so a refusal costs nothing but the time to notice.
+      #
+      # There is deliberately no way to skip this. An input to bypass it existed
+      # briefly and was removed: the one occasion anybody would reach for it is
+      # the one occasion it is load-bearing — a migration that failed partway,
+      # under time pressure, with the cause being exactly the overlapping rows
+      # this step reports. A check that can be turned off when it is
+      # inconvenient is not a safeguard.
       - name: Pre-flight — look for existing double bookings
-        if: ${{ !inputs.skip_preflight }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |

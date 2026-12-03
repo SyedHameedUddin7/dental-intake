@@ -33,7 +33,8 @@
 
 ## Phase 3 — reliability & hardening
 
-- [x] **Automated tests** — 323 tests. Unit for the decisions (booking rules, schemas, dates,
+- [x] **Automated tests** — 428 unit + integration, plus 19 smoke tests against the production
+      build. Unit for the decisions (booking rules, schemas, dates,
       recall, rate limiting, error classification); integration for the wiring, running the real
       handlers against a real Postgres that has applied the real migration history
 - [x] **RBAC matrix under test** — all 26 routes asserted for 401 / 404 / 403 / allowed, with a
@@ -42,12 +43,19 @@
       Postgres can run the migration history. A guard refuses any non-local database
 - [x] **Tests type-checked** — `tsconfig.tests.json`; Nuxt's own projects covered only `tests/nuxt/**`
 - [x] **CI runs the suite** — unit in the build job, integration against a `postgres:16` service
-- [x] **Double-booking made impossible in the database** — exclusion constraint (`0013`), with the
-      handler retrying on deadlock
+- [x] **Double-booking protection, in two layers** — the application check in the handler, which
+      is live; and an exclusion constraint (`0013`) with deadlock retry, which is written and
+      tested but **not applied to production**. See *Double-booking: what is actually live* below
 - [x] **Indexes** (`0014`) — every FK join and ORDER BY was a sequential scan
 - [x] **Keyset pagination on the audit log** — was capped at 100 rows with no way past it
-- [x] **Paid-API guards** — upload size/format validation on voice, per-user rate limits,
-      timeouts, and classified upstream errors
+- [x] **Paid-API guards** — size and format validation on voice, per-user rate limits, timeouts,
+      and classified upstream errors
+- [x] **Uploads validated by content** — both upload endpoints sniff container magic bytes rather
+      than trusting the client's `Content-Type`, and the insurance card is stored under the
+      sniffed type, since that is what the signed URL serves it back as
+- [x] **Destructive scripts gated** — production migrations are manual-only with a mandatory
+      pre-flight; the demo seed requires `DEMO_DATABASE_URL` and will not fall back to
+      `DATABASE_URL`
 - [x] **Unverified-AI affordance** — model output is labelled as such wherever it is shown
 - [ ] **End-to-end tests** — needs a Supabase project that is not production; see *Known limits*
 
@@ -73,6 +81,44 @@ Each was invisible in review and surfaced only by running something:
 
 **`0013` and `0014` are written but not applied to production.**
 
+### Production migrations are manual-only
+
+`.github/workflows/migrate.yml` runs on `workflow_dispatch` and nothing else. There is no `push`
+trigger, no `pull_request` trigger and no schedule. Applying a migration to production is an
+action somebody takes deliberately, from the Actions tab, having read what it will do.
+
+It used to run automatically on every push to master that touched a migration. That was wrong for
+this repository: merging the branch that introduced `0013` would have fired an unattended
+migration that fails partway, for the reason described below.
+
+Three things the workflow now requires, none of which can be skipped:
+
+1. **`APPLY` typed into the confirmation box.** Checked before checkout, before the database is
+   contacted at all, so a mistyped dispatch costs nothing.
+2. **The read-only pre-flight, always.** An input to bypass it existed briefly and was removed.
+   The one occasion anybody would reach for such a switch is the occasion it is load-bearing — a
+   failed migration, under time pressure, caused by exactly the rows the check reports. A
+   safeguard that can be turned off when it is inconvenient is not a safeguard.
+3. **The `production` GitHub environment**, so its protection rules and scoped secret still apply,
+   with `concurrency: cancel-in-progress: false` so two runs can never interleave.
+
+The workflow never enables shell tracing, which would expand the connection string into the log.
+`tests/unit/migrate-workflow.test.ts` asserts each of these properties, and each was confirmed to
+fail when the corresponding safeguard was removed.
+
+### Double-booking: what is actually live
+
+Worth stating precisely, because the two layers are easy to conflate:
+
+| Layer | Status | What it catches |
+| --- | --- | --- |
+| **Application check** in `appointments.post.ts` | **Live in production** | Every sequential booking conflict. Racy by construction: two requests in the same instant can both read "no conflict" and both insert |
+| **Database exclusion constraint** (`0013`) | **Not applied to production** | Makes the overlap physically impossible regardless of timing. 17 integration tests, including one that races two real concurrent bookings |
+
+So the deployed site is protected against the realistic case and not against the simultaneous one.
+On a locally seeded database (`npm run seed:local`) `0013` *is* applied, so local behaviour is
+stricter than production — do not demo the local database and describe it as the deployed one.
+
 Before applying `0013`, run the read-only pre-flight check:
 
 ```bash
@@ -95,9 +141,12 @@ the status filter from the check turns three of them red.)
 
 ## Next
 
-- Apply `0013` and `0014` to production, after the overlap check above.
+- Apply `0013` and `0014` to production: run the pre-flight, clear any overlaps it reports, then
+  dispatch the migrate workflow manually with `APPLY`. Until that happens, double-booking rests on
+  the application check alone.
 - A walkthrough video.
-- End-to-end tests, once there is a second Supabase project to point them at.
+- End-to-end tests, once there is a second Supabase project to point them at. **Still outstanding**
+  — see *Known limits*.
 
 ## Known limits, deliberately left
 
@@ -107,6 +156,15 @@ run needs to sign in, create patients and book appointments, and the only enviro
 to do that in is the one the deployed demo runs on. Writing tests that mutate it would be worse
 than having none. The integration suite covers the same handlers against a disposable database
 instead, which is where the real logic lives.
+
+**The demo seed needs its own database.** `scripts/seed-demo.mjs` reads `DEMO_DATABASE_URL` and
+deliberately does not fall back to `DATABASE_URL`, for both seeding and clearing. `seed:clear`
+deletes twelve patients and every visit, intake, consent and summary attached to them, and with
+one Supabase project behind everything, running it in a shell that happened to have production
+credentials exported would have destroyed live data with no prompt. Both halves now refuse without
+an explicitly configured demo database, and any non-local host needs an acknowledgement on top of
+that. `npm run seed:local` seeds a disposable Postgres in one command. This is a guard, not a fix:
+the underlying problem is still that there is only one project.
 
 **Rate limiting is per-process.** On Vercel's serverless functions that means per-instance, so a
 caller spread across warm instances gets more than the nominal allowance. It stops the realistic

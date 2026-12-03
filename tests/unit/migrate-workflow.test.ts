@@ -29,13 +29,42 @@ const code = yml
   .map((l) => (l.trimStart().startsWith('#') ? '' : l))
   .join('\n')
 
+/**
+ * The workflow's steps, split on the `- name:` / `- uses:` boundaries, so a
+ * single step can be asserted about on its own. Parsing is deliberately done
+ * with string handling rather than a YAML library: `yaml` is only present as a
+ * transitive dependency here, and a test that guards production migrations
+ * should not quietly stop running if a lockfile update drops it.
+ */
+const steps = code
+  .slice(code.indexOf('    steps:'))
+  .split(/\n(?=      - (?:name|uses):)/)
+  .slice(1)
+
+const step = (needle: string) => {
+  const found = steps.find((b) => b.includes(needle))
+  expect(found, `no step matching ${needle}`).toBeTruthy()
+  return found!
+}
+
+/** The `if:` guard at step level, if the step has one. */
+const stepCondition = (block: string) => block.match(/^[ ]{8}if:\s*(.+)$/m)?.[1]?.trim()
+
 describe('production migration workflow', () => {
   it('is manual only — no push or pull_request trigger', () => {
     expect(code).toMatch(/^on:\s*$/m)
-    expect(code).toMatch(/^\s{2}workflow_dispatch:/m)
-    expect(code).not.toMatch(/^\s{2}push:/m)
-    expect(code).not.toMatch(/^\s{2}pull_request:/m)
-    expect(code).not.toMatch(/^\s{2}schedule:/m)
+    expect(code).toMatch(/^[ ]{2}workflow_dispatch:/m)
+    expect(code).not.toMatch(/^[ ]{2}push:/m)
+    expect(code).not.toMatch(/^[ ]{2}pull_request:/m)
+    expect(code).not.toMatch(/^[ ]{2}schedule:/m)
+  })
+
+  it('has workflow_dispatch as its only trigger', () => {
+    // Anything at two-space indent under `on:` is a trigger. There should be
+    // exactly one, so a trigger cannot be reintroduced alongside the manual one.
+    const onBlock = code.slice(code.indexOf('\non:'), code.indexOf('\nconcurrency:'))
+    const triggers = [...onBlock.matchAll(/^[ ]{2}([a-z_]+):/gm)].map((m) => m[1])
+    expect(triggers).toEqual(['workflow_dispatch'])
   })
 
   it('requires a typed confirmation', () => {
@@ -52,6 +81,36 @@ describe('production migration workflow', () => {
     expect(confirm).toBeGreaterThan(-1)
     expect(confirm).toBeLessThan(checkout)
     expect(confirm).toBeLessThan(migrate)
+  })
+
+  it('offers no input that could skip the pre-flight', () => {
+    // A `skip_preflight` boolean existed briefly. The one occasion anybody
+    // reaches for it is the occasion it is load-bearing: a migration that
+    // failed partway, under time pressure, because of the very rows this
+    // check reports.
+    expect(code).not.toMatch(/skip[_-]?preflight/i)
+    expect(code).not.toMatch(/skip[_-]?check/i)
+    const inputs = [...code.matchAll(/^[ ]{6}([a-z_]+):\s*$/gm)].map((m) => m[1])
+    expect(inputs).toEqual(['confirm'])
+  })
+
+  it('runs the pre-flight unconditionally — the step carries no if: guard', () => {
+    expect(stepCondition(step('check-double-bookings.sql'))).toBeUndefined()
+  })
+
+  it('does not gate the migration step on anything either', () => {
+    // A condition here would let the apply run in a state the pre-flight did
+    // not clear, which is the same hole from the other side.
+    expect(stepCondition(step('drizzle-kit migrate'))).toBeUndefined()
+  })
+
+  it('guards only the reporting step, and only with always()', () => {
+    // Reporting is the one step that legitimately has a condition: it should
+    // run even after a refusal. Any other conditional step is suspect.
+    const conditional = steps
+      .map((b) => [b.match(/^      - name:\s*(.+)$/m)?.[1]?.trim(), stepCondition(b)] as const)
+      .filter(([, cond]) => cond !== undefined)
+    expect(conditional).toEqual([['Report what is now applied', 'always()']])
   })
 
   it('runs the read-only pre-flight before applying anything', () => {
