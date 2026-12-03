@@ -8,6 +8,7 @@ import {
   type BookingConflict,
 } from '#shared/schemas/appointment'
 import { createPatientSchema, type PatientListItem } from '#shared/schemas/patient'
+import { toLocalDateStr } from '#shared/dates'
 import { WEEKDAY_LABEL, rangeLabel, type ProviderHours } from '#shared/schemas/providerHours'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
@@ -17,9 +18,8 @@ const route = useRoute()
 const { profile } = useProfile()
 const canBook = computed(() => ['admin', 'front_desk'].includes(profile.value?.role ?? ''))
 
-function toDateStr(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+// Local date parts, never toISOString() — see the note in #shared/dates.
+const toDateStr = toLocalDateStr
 const today = toDateStr(new Date())
 const selectedDate = ref(today)
 const isToday = computed(() => selectedDate.value === today)

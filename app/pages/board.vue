@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BoardVisit, VisitStatus } from '#shared/schemas/visit'
+import { toLocalDateStr } from '#shared/dates'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
 
@@ -7,9 +8,8 @@ const supabase = useSupabaseClient()
 const { profile } = useProfile()
 
 // Local YYYY-MM-DD (not toISOString, which would shift by timezone).
-function toDateStr(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+// Local date parts, never toISOString() — see the note in #shared/dates.
+const toDateStr = toLocalDateStr
 const today = toDateStr(new Date())
 const selectedDate = ref(today)
 

@@ -1,0 +1,38 @@
+{
+  // Nuxt's generated projects cover app/, server/ and shared/, but of the test
+  // directories only `tests/nuxt/**` — so `npm run typecheck` alone says
+  // nothing about anything under tests/. This project closes that gap.
+  //
+  // Standalone rather than a reference from the root tsconfig: the generated
+  // projects are composite, and `vue-tsc --build` would then want build output
+  // for a directory that only ever runs under vitest. `npm run typecheck`
+  // runs this as a second pass instead.
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      // Mirrors vitest.config.ts. If these drift, the tests type-check against
+      // something other than what they run against.
+      "#shared/*": ["./shared/*"],
+      "#supabase/server": ["./tests/support/stubs/supabase-server.ts"],
+      "~~/*": ["./*"]
+    }
+  },
+  "include": [
+    "tests/**/*.ts",
+    "vitest.config.ts",
+    // Handlers pulled in by the tests rely on Nitro's auto-imported globals
+    // (defineEventHandler, createError, …), which are declared here.
+    ".nuxt/types/nitro.d.ts",
+    ".nuxt/types/nitro-nuxt.d.ts"
+  ]
+}

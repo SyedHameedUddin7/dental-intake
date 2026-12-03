@@ -20,6 +20,89 @@ export function clinicHoursLabel() {
   return `${fmt(CLINIC_OPEN_HOUR)}–${fmt(CLINIC_CLOSE_HOUR)}`
 }
 
+// --- Booking rules, as pure functions ---
+//
+// These live here rather than inside the request handler so they can be unit
+// tested without a database. The handler does the auth, the lookups and the
+// SQL; everything below is the decision itself, and takes only plain data.
+
+/** Start and end of an appointment, as instants. */
+export function appointmentWindow(startsAt: Date, durationMinutes: number) {
+  return { start: startsAt, end: new Date(startsAt.getTime() + durationMinutes * 60_000) }
+}
+
+/**
+ * Half-open overlap: two appointments collide only if each starts strictly
+ * before the other ends. Touching slots (one ends exactly as the next begins)
+ * do NOT overlap — refusing those would be a bug, not caution. Mirrors the SQL
+ * predicate in appointments.post.ts.
+ */
+export function rangesOverlap(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date) {
+  return aStart < bEnd && bStart < aEnd
+}
+
+/** Local minutes from midnight. Local, because the practice's day is local. */
+export function minutesFromMidnight(d: Date) {
+  return d.getHours() * 60 + d.getMinutes()
+}
+
+export type WorkingHoursDay = { weekday: number; startMinute: number; endMinute: number }
+
+export type BookingTimeCheck = { ok: true } | { ok: false; reason: string }
+
+/**
+ * Is this appointment inside the hours it has to respect?
+ *
+ * `providerHours` empty means nothing is configured for this dentist — or there
+ * is no dentist at all (the unassigned pool) — and the practice-wide window
+ * applies. That fallback is what keeps every dentist bookable before an admin
+ * has filled anything in, and it is why adding per-dentist hours was additive.
+ */
+export function checkWorkingHours(params: {
+  startsAt: Date
+  durationMinutes: number
+  providerHours: WorkingHoursDay[]
+  providerName?: string | null
+  weekdayLabel: (weekday: number) => string
+  rangeLabel: (startMinute: number, endMinute: number) => string
+}): BookingTimeCheck {
+  const { startsAt, durationMinutes, providerHours, weekdayLabel, rangeLabel } = params
+  const { end } = appointmentWindow(startsAt, durationMinutes)
+
+  const startMinute = minutesFromMidnight(startsAt)
+  const endMinute = minutesFromMidnight(end)
+  // An appointment that runs past midnight can't be judged by minute-of-day
+  // alone — its end minute wraps and would compare as "early".
+  const spillsPastMidnight = end.getDate() !== startsAt.getDate()
+
+  if (providerHours.length) {
+    const who = params.providerName ?? 'That dentist'
+    const day = providerHours.find((h) => h.weekday === startsAt.getDay())
+    if (!day) {
+      return { ok: false, reason: `${who} does not work on ${weekdayLabel(startsAt.getDay())}s` }
+    }
+    if (startMinute < day.startMinute || spillsPastMidnight || endMinute > day.endMinute) {
+      return {
+        ok: false,
+        reason: `${who} works ${rangeLabel(day.startMinute, day.endMinute)} on ${weekdayLabel(day.weekday)}s — this one would fall outside that`,
+      }
+    }
+    return { ok: true }
+  }
+
+  if (
+    startMinute < CLINIC_OPEN_HOUR * 60 ||
+    spillsPastMidnight ||
+    endMinute > CLINIC_CLOSE_HOUR * 60
+  ) {
+    return {
+      ok: false,
+      reason: `Appointments run ${clinicHoursLabel()} — this one would finish outside opening hours`,
+    }
+  }
+  return { ok: true }
+}
+
 const durationSchema = z.coerce
   .number()
   .int()

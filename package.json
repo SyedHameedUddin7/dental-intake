@@ -8,9 +8,16 @@
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
-    "typecheck": "vue-tsc --build tsconfig.json",
+    "typecheck": "vue-tsc --build tsconfig.json && vue-tsc -p tsconfig.tests.json --noEmit",
     "seed": "node scripts/seed-demo.mjs",
-    "seed:clear": "node scripts/seed-demo.mjs --clear"
+    "seed:clear": "node scripts/seed-demo.mjs --clear",
+    "test": "vitest run tests/unit",
+    "test:watch": "vitest tests/unit",
+    "test:db:up": "node scripts/test-db.mjs up",
+    "test:db:down": "node scripts/test-db.mjs down",
+    "test:integration": "node scripts/with-test-db.mjs vitest run tests/integration",
+    "test:all": "node scripts/with-test-db.mjs vitest run tests/unit tests/integration",
+    "test:coverage": "node scripts/with-test-db.mjs vitest run --coverage tests/unit tests/integration"
   },
   "dependencies": {
     "@deepgram/sdk": "^5.7.0",
@@ -28,9 +35,11 @@
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "dotenv": "^17.4.2",
     "drizzle-kit": "^0.31.10",
     "typescript": "^6.0.3",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   }
 }
