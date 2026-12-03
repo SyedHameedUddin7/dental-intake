@@ -8,6 +8,7 @@ import {
   type BookingConflict,
 } from '#shared/schemas/appointment'
 import { createPatientSchema, type PatientListItem } from '#shared/schemas/patient'
+import { toLocalDateStr } from '#shared/dates'
 import { WEEKDAY_LABEL, rangeLabel, type ProviderHours } from '#shared/schemas/providerHours'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
@@ -17,14 +18,13 @@ const route = useRoute()
 const { profile } = useProfile()
 const canBook = computed(() => ['admin', 'front_desk'].includes(profile.value?.role ?? ''))
 
-function toDateStr(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+// Local date parts, never toISOString() — see the note in #shared/dates.
+const toDateStr = toLocalDateStr
 const today = toDateStr(new Date())
 const selectedDate = ref(today)
 const isToday = computed(() => selectedDate.value === today)
 
-const { data: appointments, refresh } = await useFetch<Appointment[]>('/api/appointments', {
+const { data: appointments, error: appointmentsError, refresh } = await useFetch<Appointment[]>('/api/appointments', {
   query: { date: selectedDate },
   headers: useRequestHeaders(['cookie']),
 })
@@ -218,14 +218,16 @@ async function openBook(preselect?: { id: string; name: string }) {
   bookOpen.value = true
   if (!providers.value.length) {
     try {
-      providers.value = await $fetch('/api/providers')
+      // Explicit generic — see the note in useProfile.ts: inferring this from
+      // the route map overflows TypeScript's recursion limit (TS2321).
+      providers.value = await $fetch<{ id: string; fullName: string }[]>('/api/providers')
     } catch {
       providers.value = []
     }
   }
   if (!providerHours.value.length) {
     try {
-      providerHours.value = await $fetch('/api/provider-hours')
+      providerHours.value = await $fetch<ProviderHours[]>('/api/provider-hours')
     } catch {
       providerHours.value = []
     }
@@ -279,7 +281,14 @@ async function book() {
       </div>
     </div>
 
-    <UCard>
+    <FetchFailed
+      v-if="appointmentsError"
+      :error="appointmentsError"
+      what="the day's appointments"
+      :retry="refresh"
+    />
+
+    <UCard v-else>
       <div class="divide-y divide-default">
         <div v-for="a in appointments" :key="a.id" class="flex items-center gap-3 py-3">
           <div class="text-center w-16 shrink-0">

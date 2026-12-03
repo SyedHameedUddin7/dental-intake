@@ -3,14 +3,10 @@ import { and, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../db'
 import { visits, patients, profiles, providerHours } from '../db/schema'
-import {
-  CLINIC_CLOSE_HOUR,
-  CLINIC_OPEN_HOUR,
-  clinicHoursLabel,
-  createAppointmentSchema,
-} from '#shared/schemas/appointment'
+import { checkWorkingHours, createAppointmentSchema } from '#shared/schemas/appointment'
 import { WEEKDAY_LABEL, rangeLabel } from '#shared/schemas/providerHours'
 import { logAudit } from '../utils/audit'
+import { EXCLUSION_VIOLATION, TRANSIENT_CODES, pgErrorCode } from '../utils/pgError'
 import { serverSupabaseUser } from '#supabase/server'
 
 const CAN_BOOK = ['admin', 'front_desk']
@@ -48,12 +44,6 @@ export default defineEventHandler(async (event) => {
   const startsAt = new Date(input.scheduledAt)
   const endsAt = new Date(startsAt.getTime() + input.durationMinutes * 60_000)
 
-  // Local minutes from midnight, matching how the board and schedule derive
-  // their day boundaries and how provider_hours stores its windows.
-  const startMinute = startsAt.getHours() * 60 + startsAt.getMinutes()
-  const endMinute = endsAt.getHours() * 60 + endsAt.getMinutes()
-  const spillsPastMidnight = endsAt.getDate() !== startsAt.getDate()
-
   // A named dentist is held to their own working hours when any are configured.
   // With none, and for the unassigned pool, the practice-wide window applies —
   // that fallback is what keeps every dentist bookable before an admin has
@@ -77,30 +67,18 @@ export default defineEventHandler(async (event) => {
       .where(eq(providerHours.providerId, input.providerId))
   }
 
-  if (ownHours.length) {
-    const who = providerName ?? 'That dentist'
-    const day = ownHours.find((h) => h.weekday === startsAt.getDay())
-    if (!day) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: `${who} does not work on ${WEEKDAY_LABEL[startsAt.getDay()]}s`,
-      })
-    }
-    if (startMinute < day.startMinute || spillsPastMidnight || endMinute > day.endMinute) {
-      throw createError({
-        statusCode: 400,
-        statusMessage: `${who} works ${rangeLabel(day.startMinute, day.endMinute)} on ${WEEKDAY_LABEL[day.weekday]}s — this one would fall outside that`,
-      })
-    }
-  } else if (
-    startMinute < CLINIC_OPEN_HOUR * 60 ||
-    spillsPastMidnight ||
-    endMinute > CLINIC_CLOSE_HOUR * 60
-  ) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: `Appointments run ${clinicHoursLabel()} — this one would finish outside opening hours`,
-    })
+  // The rule itself lives in #shared/schemas/appointment so it can be unit
+  // tested without a database; this handler only supplies the looked-up data.
+  const timeCheck = checkWorkingHours({
+    startsAt,
+    durationMinutes: input.durationMinutes,
+    providerHours: ownHours,
+    providerName,
+    weekdayLabel: (w) => WEEKDAY_LABEL[w]!,
+    rangeLabel,
+  })
+  if (!timeCheck.ok) {
+    throw createError({ statusCode: 400, statusMessage: timeCheck.reason })
   }
 
   // Double-booking check. Only a named dentist is a bookable resource; leaving
@@ -150,17 +128,72 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const [visit] = await db
-    .insert(visits)
-    .values({
-      patientId: input.patientId,
-      status: 'scheduled',
-      scheduledAt: startsAt,
-      durationMinutes: input.durationMinutes,
-      providerId: input.providerId || null,
-      reason: input.reason || null,
+  // Postgres raises one of two things when two bookings race for the same
+  // chair, and which one is largely luck:
+  //
+  //   23P01 exclusion_violation — the other transaction had already committed.
+  //   40P01 deadlock_detected   — both inserted, then each waited on the
+  //                               other's xid to evaluate the exclusion check,
+  //                               and the server broke the cycle by killing
+  //                               one of them.
+  //
+  // Measured on the real constraint, the deadlock is the COMMON case: two
+  // concurrent inserts produced 40P01 in ~95% of races and 23P01 in the rest
+  // (tests/integration/double-booking.test.ts). Catching only 23P01 would
+  // therefore hand the front desk a 500 on almost every genuine collision.
+  //
+  // A deadlock is transient by definition — the winner has committed by the
+  // time we are rolled back — so the retry below re-runs the insert, which
+  // then either succeeds (the other side really did roll back) or returns a
+  // clean 23P01 we can report as a conflict.
+  let visit: { id: string } | undefined
+  let lastError: unknown
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      ;[visit] = await db
+        .insert(visits)
+        .values({
+          patientId: input.patientId,
+          status: 'scheduled',
+          scheduledAt: startsAt,
+          durationMinutes: input.durationMinutes,
+          providerId: input.providerId || null,
+          reason: input.reason || null,
+        })
+        .returning({ id: visits.id })
+      break
+    } catch (e) {
+      // pgErrorCode, not `e.code`: Drizzle wraps driver errors and the
+      // SQLSTATE sits on `.cause`. Reading it directly silently yields
+      // undefined and turns every conflict into a 500.
+      const code = pgErrorCode(e)
+      if (code === EXCLUSION_VIOLATION) {
+        // The database refused it. The SELECT above and this INSERT are two
+        // statements with no lock between them, so a concurrent booking can
+        // pass that check; the constraint is what actually makes it impossible.
+        throw createError({
+          statusCode: 409,
+          statusMessage: 'That dentist was just booked for this time — pick another slot',
+        })
+      }
+      if (!code || !TRANSIENT_CODES.has(code)) throw e
+      lastError = e
+    }
+  }
+
+  if (!visit) {
+    // Three deadlocks in a row means the slot is genuinely being fought over,
+    // which is a conflict from the caller's point of view, not a server fault.
+    console.error('booking gave up after repeated deadlocks:', lastError)
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'That slot is being booked by someone else right now — try again',
     })
-    .returning({ id: visits.id })
+  }
+
+  // Typed as an array by `.returning()`, so optional to the compiler.
+  if (!visit) throw createError({ statusCode: 500, statusMessage: 'Failed to book appointment' })
 
   await logAudit({
     actorId: userId,

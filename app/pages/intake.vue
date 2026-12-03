@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { intakeSchema } from '#shared/schemas/intake'
 import type { SummaryResult } from '#shared/schemas/summary'
 import type { PatientMatch } from '#shared/schemas/patient'
+import { VOICE_STATUS_NOTE, type VoiceResult } from '#shared/schemas/voice'
 
 definePageMeta({ roles: ['admin', 'front_desk'] })
 
@@ -194,6 +195,10 @@ async function generateSummary() {
 const recording = ref(false)
 const transcribing = ref(false)
 const voiceError = ref('')
+// A partial success: the call worked, but something downstream of it did not.
+// Shown as a warning rather than an error, because the transcript is still
+// usable and the form is still fillable.
+const voiceNote = ref('')
 const voiceTranscript = ref('')
 let mediaRecorder: MediaRecorder | null = null
 let chunks: BlobPart[] = []
@@ -225,11 +230,18 @@ function stopRecording() {
 async function transcribe(blob: Blob) {
   transcribing.value = true
   voiceError.value = ''
+  voiceNote.value = ''
   try {
     const fd = new FormData()
     fd.append('audio', blob, 'intake.webm')
-    const res = await $fetch('/api/voice', { method: 'POST', body: fd })
+    // Explicit generic: $fetch on the generated route map can overflow
+    // TypeScript's recursion limit (TS2321).
+    const res = await $fetch<VoiceResult>('/api/voice', { method: 'POST', body: fd })
     voiceTranscript.value = res.transcript
+    // Empty fields are ambiguous on their own — the patient may have mentioned
+    // nothing, or extraction may have broken. The server says which, and staff
+    // are told, because the two call for different actions.
+    voiceNote.value = VOICE_STATUS_NOTE[res.status] ?? ''
     // Prefill the medical-history fields for staff to review and correct.
     form.allergies = res.fields.allergies.join(', ')
     form.conditions = res.fields.conditions.join(', ')
@@ -319,6 +331,14 @@ async function transcribe(blob: Blob) {
         <UBadge v-if="recording" color="error" variant="subtle" icon="i-lucide-circle">Recording…</UBadge>
       </div>
       <UAlert v-if="voiceError" class="mt-3" color="error" variant="subtle" :title="voiceError" />
+      <UAlert
+        v-if="voiceNote"
+        class="mt-3"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-triangle-alert"
+        :description="voiceNote"
+      />
       <div v-if="voiceTranscript" class="mt-3 text-sm text-muted whitespace-pre-wrap border-l-2 border-default pl-3">
         {{ voiceTranscript }}
       </div>

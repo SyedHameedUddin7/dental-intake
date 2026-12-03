@@ -19,7 +19,7 @@ watch(search, (val) => {
   debounce = setTimeout(() => (q.value = val.trim()), 300)
 })
 
-const { data: patients } = await useFetch<PatientListItem[]>('/api/patients', {
+const { data: patients, error, refresh } = await useFetch<PatientListItem[]>('/api/patients', {
   query: { q },
   headers: useRequestHeaders(['cookie']),
 })
@@ -47,7 +47,9 @@ function initials(p: PatientListItem) {
       />
     </div>
 
-    <UCard>
+    <FetchFailed v-if="error" :error="error" what="the patient list" :retry="refresh" />
+
+    <UCard v-else>
       <div class="divide-y divide-default">
         <NuxtLink
           v-for="p in patients"

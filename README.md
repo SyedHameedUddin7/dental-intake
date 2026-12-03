@@ -124,6 +124,14 @@ Providers → *Allow new users to sign up*).
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start the dev server |
+| `npm run typecheck` | `vue-tsc` over the app, server, shared **and test** code |
+| `npm test` | Unit tests — pure functions, no database, no Docker |
+| `npm run test:all` | Unit + integration (starts the test database if needed) |
+| `npm run test:integration` | Integration tests only |
+| `npm run test:coverage` | Everything, with a V8 coverage report |
+| `psql "$DATABASE_URL" -f scripts/check-double-bookings.sql` | Read-only pre-flight check before applying migration `0013` |
+| `npm run test:smoke` | Boots the production build and checks nothing secret is served (needs `npm run build` first) |
+| `npm run test:db:up` / `:down` | Start / remove the disposable Postgres for tests |
 | `npm run build` | Production build |
 | `npm run preview` | Preview the production build |
 | `npm run seed` | Load demo data — 12 patients and 14 visits covering every screen state |
@@ -133,6 +141,13 @@ Providers → *Allow new users to sign up*).
 
 The seed matches patients on exact first name + last name + date of birth, so it can only ever
 touch its own records, and re-running it replaces the demo data rather than duplicating it.
+
+It also gives the two demo dentists different working weeks — one full-time Monday to Friday with
+a short Friday, one part-time including a Saturday — so the per-dentist scheduling rules are
+visible without an admin configuring anything first. That part is deliberately asymmetric with
+the rest of the seed: working hours hang off a **real staff profile**, which the seed does not
+own, so they are written only for a dentist who has none, and `seed:clear` leaves them alone. A
+re-seed will not overwrite a week an admin set on purpose.
 
 ## Deploy
 
@@ -152,7 +167,8 @@ Two workflows back this:
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
-| `ci.yml` | every push and PR | `npm run build` (which typechecks), then checks that `schema.ts` has no changes missing a migration |
+| `ci.yml` (Build) | every push and PR | `npm run typecheck`, `npm test`, `npm run build`, then checks that `schema.ts` has no changes missing a migration |
+| `ci.yml` (Integration tests) | every push and PR | Applies the full migration history to a `postgres:16` service container, then runs the integration suite against it |
 | `migrate.yml` | pushes to `master` touching the schema or migrations | `drizzle-kit migrate` against production |
 
 CI needs no secrets: the server reads `DATABASE_URL` and the Supabase keys at runtime,
@@ -166,6 +182,65 @@ the **Migrate** workflow manually first (it has `workflow_dispatch`), then push.
 
 **Free-tier Supabase pauses after about a week of inactivity**, which takes the deployed
 app down with it until you restore it from the dashboard. Worth knowing before sharing a link.
+## Architecture
+
+Two paths reach Postgres, and the difference between them shapes every security decision in
+the codebase.
+
+```mermaid
+flowchart TB
+    subgraph browser["Browser"]
+        pages["Pages<br/>board · schedule · patients<br/>intake · recalls · admin · audit"]
+        mw["rbac.global.ts<br/><i>definePageMeta roles</i>"]
+        pages --- mw
+    end
+
+    subgraph nuxt["Nuxt 4 server (Nitro)"]
+        api["server/api/**<br/><b>auth → profile → role gate</b><br/>per handler"]
+        zod["shared/schemas/**<br/><i>Zod · imported by both sides</i>"]
+        audit["logAudit<br/><i>every write, every PHI read</i>"]
+        rl["rateLimit · aiError<br/><i>paid-call guards</i>"]
+        api --- zod
+        api --- audit
+        api --- rl
+    end
+
+    subgraph supabase["Supabase"]
+        pg[("Postgres<br/>Drizzle schema + migrations")]
+        auth["Auth"]
+        storage["Storage<br/><i>private bucket</i>"]
+        rt["Realtime"]
+    end
+
+    subgraph ai["External AI"]
+        dg["Deepgram<br/><i>transcription</i>"]
+        groq["Groq<br/><i>structuring + summaries</i>"]
+    end
+
+    pages -->|"$fetch / useFetch<br/>session cookie"| api
+    pages -.->|"anon key<br/><b>RLS enforced</b>"| rt
+    pages -.->|"anon key"| auth
+    rt -.-> pg
+
+    api -->|"DATABASE_URL<br/><b>privileged — bypasses RLS</b>"| pg
+    api -->|"SUPABASE_SECRET_KEY<br/><i>server only</i>"| storage
+    api --> auth
+    api --> dg
+    api --> groq
+
+    classDef danger stroke:#d33,stroke-width:2px
+    class api,pg danger
+```
+
+**Read the two arrows into Postgres as different things.** The browser's path is covered by RLS
+policies that fail closed. The server's path is not: it connects with a role that bypasses RLS
+entirely, so the role check written in each handler *is* the protection. An RLS policy is never
+sufficient to protect an endpoint, and a handler missing its gate is a real hole — which is why
+the RBAC test suite asserts the matrix for all 26 routes and fails if a route exists without one.
+
+`SUPABASE_SECRET_KEY` is server-only. It can create users and bypasses RLS, so it must never
+reach the browser.
+
 ## Project structure
 
 ```
@@ -178,10 +253,87 @@ app/
 server/
   api/              REST endpoints (auth + role checks per handler)
   db/               Drizzle schema + migrations
-  utils/            groq, storage, supabaseAdmin, audit
+  utils/            groq, deepgram, storage, supabaseAdmin, audit,
+                    rateLimit, aiError, pgError
 shared/
   schemas/          Zod schemas + types shared by client and server
+  dates.ts          local-date helpers (the toISOString timezone trap)
+tests/
+  unit/             pure functions — no database
+  integration/      real handlers against a real Postgres
+  support/          test database, fixtures, the h3 harness, the safety guard
+scripts/
+  test-db.mjs       disposable Postgres for tests
+  with-test-db.mjs  runs a command with TEST_DATABASE_URL set
 ```
+
+## Demo
+
+[`DEMO.md`](DEMO.md) is a fixed route through every feature in an order that tells a story:
+the board and its realtime updates, typed and spoken intake, the AI summary and how it is
+labelled, a booking conflict refused and a back-to-back booking accepted, per-dentist hours,
+insurance and consent, recalls and the patient deliberately excluded from them, and the audit
+trail showing all three roles. Run `npm run seed` first. Every name in it is synthetic.
+
+## Testing
+
+```bash
+npm test             # unit only — fast, no Docker needed
+npm run test:all     # unit + integration (starts the test database for you)
+```
+
+323 tests. The split matters:
+
+**Unit tests** cover the decisions — booking rules, Zod schemas, date handling, recall
+eligibility, rate limiting, error classification — as pure functions with no I/O. They run
+in under half a second and need nothing installed.
+
+**Integration tests** cover the wiring, where the decisions are actually reached. Every one
+of the 26 API routes is exercised through a real h3 request against a real Postgres that has
+run the real migration history, RLS policies and exclusion constraint included. Only the
+Supabase *auth* boundary is stubbed — it decides who the caller is, and every role check and
+every query after that is the shipping code. A hand-maintained copy of the schema would drift
+and quietly stop proving anything.
+
+The RBAC suite asserts the full matrix per route: 401 with no session, 404 for an
+authenticated user with no profile, 403 for each role that must be refused, and not-refused
+for each role that must be allowed. It also counts the files under `server/api` and fails if a
+route exists without a row in the matrix, so a new handler cannot ship without its gate being
+stated.
+
+### The smoke suite
+
+`npm run test:smoke` builds nothing itself — run `npm run build` first — but boots `.output` and
+talks to it over HTTP. It makes one assertion the other suites cannot: **no secret reaches the
+browser**. Fake credentials are planted in the server's environment and the suite asserts none of
+them appears in any served HTML or script.
+
+That is not theoretical in Nuxt. `runtimeConfig.public` is serialised into the HTML payload,
+`NUXT_*` env vars map into runtime config automatically, and a `useRuntimeConfig()` read in a
+component rather than a server route ships the value to every visitor — silently. A companion
+test asserts the public config *is* serialised, so the leak checks cannot pass by looking at an
+empty payload.
+
+It is opt-in in CI (`workflow_dispatch`, or a `smoke` label on a PR) because it costs a build.
+
+### The test database
+
+`scripts/test-db.mjs` runs a throwaway `postgres:16` on port **55432**. Because the migrations
+assume Supabase, `tests/support/bootstrap-supabase.sql` first creates stand-ins for the
+Supabase-managed objects — the `auth` schema, `auth.users`, an `auth.uid()` that reads a GUC so
+a test can say "act as this user" and exercise RLS exactly as the browser key would, the
+`authenticated`/`anon` roles, and the `supabase_realtime` publication.
+
+Migrations are applied one file at a time in journal order rather than through
+`drizzle-kit migrate`, which wraps the whole run in a single transaction and so reports almost
+nothing when one fails.
+
+**The tests never touch the app's database.** They `TRUNCATE` tables, so
+`tests/support/db-guard.ts` refuses any URL that is not explicitly local, anything that looks
+managed (`supabase`, `rds.amazonaws`, `neon.tech`, a pooler), and anything without an explicit
+port. `scripts/with-test-db.mjs` additionally strips `DATABASE_URL` from the child environment,
+so a developer with the real one exported still cannot reach it from a test process. Every
+fixture is synthetic; no real patient data appears anywhere in the suite.
 
 ## Security notes
 
@@ -190,4 +342,16 @@ shared/
 - Insurance cards live in a **private** Storage bucket and are served only via short-lived signed URLs.
 - Consent records **snapshot the signed wording + version**, so they remain valid proof if a template
   later changes.
-- The **audit trail** records record views and every write for HIPAA accountability.
+- The **audit trail** records record views and every write for accountability.
+- **Role checks live in the handler, not in RLS.** The server connects with a privileged role
+  that bypasses RLS, so for an API endpoint the handler's check is the entire protection; the
+  RLS policies are defence-in-depth for the browser's anon key. The RBAC suite exists to stop
+  that distinction being forgotten.
+- The two endpoints that call paid APIs are **rate limited per user** and `/api/voice`
+  validates the upload's size and format before spending anything.
+- **AI output is labelled unverified** wherever it is shown, and says plainly that it does not
+  replace the dentist's own assessment.
+
+This app is built with HIPAA-style handling in mind — least privilege, an audit trail, private
+storage, consent snapshots. That is a set of engineering practices, **not a claim of HIPAA
+compliance**, which is an organisational and legal matter well beyond any codebase.

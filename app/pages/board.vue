@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BoardVisit, VisitStatus } from '#shared/schemas/visit'
+import { toLocalDateStr } from '#shared/dates'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
 
@@ -7,9 +8,8 @@ const supabase = useSupabaseClient()
 const { profile } = useProfile()
 
 // Local YYYY-MM-DD (not toISOString, which would shift by timezone).
-function toDateStr(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+// Local date parts, never toISOString() — see the note in #shared/dates.
+const toDateStr = toLocalDateStr
 const today = toDateStr(new Date())
 const selectedDate = ref(today)
 
@@ -17,7 +17,7 @@ const selectedDate = ref(today)
 // Forward the session cookie so the authed endpoint resolves during SSR (plain
 // useFetch doesn't), giving a populated board on first paint rather than only
 // after the first realtime refresh.
-const { data: visits, refresh } = await useFetch<BoardVisit[]>('/api/visits', {
+const { data: visits, error, refresh } = await useFetch<BoardVisit[]>('/api/visits', {
   query: { date: selectedDate },
   headers: useRequestHeaders(['cookie']),
 })
@@ -99,7 +99,13 @@ onUnmounted(() => {
       </div>
 
       <div class="ml-auto flex items-center gap-2">
-        <UInput v-model="selectedDate" type="date" icon="i-lucide-calendar" />
+        <!-- Icon-only control: the calendar glyph is decoration, not a name. -->
+        <UInput
+          v-model="selectedDate"
+          type="date"
+          icon="i-lucide-calendar"
+          aria-label="Show the board for this date"
+        />
         <UButton
           v-if="!isToday"
           label="Today"
@@ -118,7 +124,20 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <FetchFailed
+      v-if="error"
+      :error="error"
+      what="the board"
+      :retry="refresh"
+      class="mb-4"
+    />
+
+    <!--
+      Columns are hidden entirely on a failed fetch rather than shown empty.
+      Four columns reading "No patients" is indistinguishable from a quiet
+      morning, and on a status board that distinction is the whole point.
+    -->
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
       <section v-for="col in columns" :key="col.key" class="flex flex-col">
         <div class="flex items-center gap-2 mb-3">
           <UIcon :name="col.icon" class="size-4" :class="col.iconClass" />

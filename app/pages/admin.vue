@@ -306,7 +306,12 @@ async function submit() {
 
       <div v-if="providerItems.length">
         <UFormField label="Dentist">
-          <USelect v-model="selectedProvider" :items="providerItems" class="w-full sm:w-64" />
+          <USelect
+            v-model="selectedProvider"
+            :items="providerItems"
+            class="w-full sm:w-64"
+            aria-label="Dentist whose working hours to edit"
+          />
         </UFormField>
 
         <UAlert
@@ -326,10 +331,29 @@ async function submit() {
               :class="week[d.value]!.enabled ? 'text-highlighted' : 'text-dimmed'"
             >{{ d.label }}</span>
 
+            <!--
+              Labelled per day, like the switch above. Visually the weekday is
+              read from the text beside them, but a screen reader moving
+              control to control gets no such context: without these, seven
+              rows produce fourteen unnamed comboboxes with no way to tell
+              Monday's start from Friday's end.
+            -->
             <template v-if="week[d.value]!.enabled">
-              <USelect v-model="week[d.value]!.startMinute" :items="timeItems" size="sm" class="w-28" />
-              <span class="text-sm text-muted">to</span>
-              <USelect v-model="week[d.value]!.endMinute" :items="timeItems" size="sm" class="w-28" />
+              <USelect
+                v-model="week[d.value]!.startMinute"
+                :items="timeItems"
+                size="sm"
+                class="w-28"
+                :aria-label="`${d.label} start time`"
+              />
+              <span class="text-sm text-muted" aria-hidden="true">to</span>
+              <USelect
+                v-model="week[d.value]!.endMinute"
+                :items="timeItems"
+                size="sm"
+                class="w-28"
+                :aria-label="`${d.label} end time`"
+              />
             </template>
             <span v-else class="text-sm text-dimmed">Not working</span>
           </div>

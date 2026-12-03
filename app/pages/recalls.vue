@@ -3,7 +3,10 @@ import { RECALL_MONTHS, type RecallPatient } from '#shared/schemas/recall'
 
 definePageMeta({ roles: ['admin', 'front_desk'] })
 
-const { data: recalls } = await useFetch<RecallPatient[]>('/api/recalls', {
+// `error` is captured deliberately. Without it a failed request leaves
+// `recalls` as null and the template falls through to "No patients are due
+// for recall" — which reads as good news when the server is unreachable.
+const { data: recalls, error, refresh } = await useFetch<RecallPatient[]>('/api/recalls', {
   headers: useRequestHeaders(['cookie']),
 })
 
@@ -32,7 +35,9 @@ function book(p: RecallPatient) {
       </p>
     </div>
 
-    <UCard>
+    <FetchFailed v-if="error" :error="error" what="the recall list" :retry="refresh" />
+
+    <UCard v-else>
       <div class="divide-y divide-default">
         <div v-for="p in recalls" :key="p.id" class="flex items-center gap-3 py-3">
           <div class="min-w-0 flex-1">
@@ -53,9 +58,10 @@ function book(p: RecallPatient) {
           <UButton label="Book" icon="i-lucide-calendar-plus" size="xs" variant="soft" @click="book(p)" />
         </div>
 
-        <p v-if="!recalls?.length" class="text-sm text-dimmed py-8 text-center">
-          No patients are due for recall. 🎉
-        </p>
+        <div v-if="!recalls?.length" class="py-8 text-center">
+          <UIcon name="i-lucide-check-check" class="size-5 text-success mb-1" />
+          <p class="text-sm text-dimmed">Nobody is due for recall.</p>
+        </div>
       </div>
     </UCard>
   </div>
