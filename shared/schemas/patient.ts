@@ -71,6 +71,10 @@ export type TimelineVisit = {
   diagnosis: string | null
   comments: string | null
   history: PatientHistory | null
+  // The intake this visit's history came from, or null if none was recorded.
+  // Generating an AI summary needs it, so the patient record can offer that
+  // rather than it being reachable only from the intake success panel.
+  intakeId: string | null
   summary: { summaryText: string; structured: SummaryStructured } | null
 }
 

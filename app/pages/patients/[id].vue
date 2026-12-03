@@ -2,6 +2,7 @@
 import type { PatientDetail, TimelineVisit } from '#shared/schemas/patient'
 import type { InsuranceStatus } from '#shared/schemas/insurance'
 import type { AuditEntry } from '#shared/schemas/audit'
+import type { SummaryStructured } from '#shared/schemas/summary'
 import { CONSENT_TEMPLATES, type ConsentStatus, type ConsentType, type SignedConsent } from '#shared/schemas/consent'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
@@ -102,6 +103,37 @@ async function onCardSelected(e: Event) {
 
 // Chart notes are editable by dentists and admins.
 const canEditNotes = computed(() => ['admin', 'dentist'].includes(profile.value?.role ?? ''))
+
+// AI summaries. Mirrors CAN_SUMMARIZE in server/api/summaries.post.ts — the
+// intake success panel used to be the only place this could be done, which left
+// dentists unable to generate one at all, since intake is closed to them.
+const canSummarize = computed(() => ['admin', 'dentist'].includes(profile.value?.role ?? ''))
+const summarizingId = ref<string | null>(null)
+// Scoped to a visit so the message appears on the card that failed, not at the
+// top of a timeline that may be many visits long.
+const summaryErrorId = ref<string | null>(null)
+const summaryError = ref('')
+
+async function generateSummary(v: TimelineVisit) {
+  if (!v.intakeId) return
+  summarizingId.value = v.id
+  summaryErrorId.value = null
+  summaryError.value = ''
+  try {
+    const res = await $fetch<{ summaryText: string; structured: SummaryStructured }>('/api/summaries', {
+      method: 'POST',
+      body: { intakeId: v.intakeId },
+    })
+    // Patch the row in place rather than refetching the patient: a refresh
+    // would log a second 'view' against this record for what is a write.
+    v.summary = { summaryText: res.summaryText, structured: res.structured }
+  } catch (e: any) {
+    summaryErrorId.value = v.id
+    summaryError.value = e?.data?.statusMessage || e?.statusMessage || 'Could not generate summary'
+  } finally {
+    summarizingId.value = null
+  }
+}
 
 // Admin-only: who has accessed this patient's record (lazy-loaded).
 const isAdmin = computed(() => profile.value?.role === 'admin')
@@ -506,6 +538,31 @@ function fmtDateTime(iso: string | null) {
             <UBadge v-for="f in v.summary.structured.riskFlags" :key="f" color="error" variant="subtle" size="sm">{{ f }}</UBadge>
           </div>
         </div>
+
+        <!--
+          No summary yet. Needs an intake to summarise, so a visit booked by
+          phone (no intake) correctly offers nothing.
+        -->
+        <UButton
+          v-else-if="canSummarize && v.intakeId"
+          icon="i-lucide-sparkles"
+          label="Generate AI summary"
+          color="neutral"
+          variant="subtle"
+          size="xs"
+          class="mt-3"
+          :loading="summarizingId === v.id"
+          @click="generateSummary(v)"
+        />
+
+        <UAlert
+          v-if="summaryErrorId === v.id"
+          class="mt-2"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-triangle-alert"
+          :title="summaryError"
+        />
       </UCard>
     </div>
 

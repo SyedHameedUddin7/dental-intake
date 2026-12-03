@@ -8,6 +8,7 @@ import {
   type BookingConflict,
 } from '#shared/schemas/appointment'
 import { createPatientSchema, type PatientListItem } from '#shared/schemas/patient'
+import { WEEKDAY_LABEL, rangeLabel, type ProviderHours } from '#shared/schemas/providerHours'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
 
@@ -187,6 +188,22 @@ const providerOptions = computed(() => [
   ...providers.value.map((p) => ({ label: p.fullName, value: p.id })),
 ])
 
+// Working hours for the chosen dentist on the chosen day, shown as a hint so
+// the rule is visible before the server refuses the booking. The server is
+// still the one that enforces it.
+const providerHours = ref<ProviderHours[]>([])
+const hoursHint = computed(() => {
+  if (form.providerId === NO_PROVIDER) return `Clinic hours ${clinicHoursLabel()}`
+  const h = providerHours.value.find((p) => p.providerId === form.providerId)
+  if (!h || !h.days.length) return `Clinic hours ${clinicHoursLabel()}`
+  if (!form.when) return 'Pick a date to see their hours'
+  const weekday = new Date(form.when).getDay()
+  const day = h.days.find((d) => d.weekday === weekday)
+  return day
+    ? `${h.fullName.split(' ').slice(-1)[0]} works ${rangeLabel(day.startMinute, day.endMinute)} on ${WEEKDAY_LABEL[weekday]}s`
+    : `Not working on ${WEEKDAY_LABEL[weekday]}s`
+})
+
 async function openBook(preselect?: { id: string; name: string }) {
   bookError.value = ''
   selectedPatient.value = preselect ?? null
@@ -204,6 +221,13 @@ async function openBook(preselect?: { id: string; name: string }) {
       providers.value = await $fetch('/api/providers')
     } catch {
       providers.value = []
+    }
+  }
+  if (!providerHours.value.length) {
+    try {
+      providerHours.value = await $fetch('/api/provider-hours')
+    } catch {
+      providerHours.value = []
     }
   }
 }
@@ -399,7 +423,7 @@ async function book() {
               <USelect v-model="form.durationMinutes" :items="durationOptions" class="w-full" />
             </UFormField>
           </div>
-          <UFormField label="Dentist">
+          <UFormField label="Dentist" :help="hoursHint">
             <USelect v-model="form.providerId" :items="providerOptions" class="w-full" />
           </UFormField>
           <UFormField label="Reason">

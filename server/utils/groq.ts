@@ -14,4 +14,9 @@ export function getGroq() {
   return client
 }
 
-export const GROQ_MODEL = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile'
+// Groq retires hosted models fairly often, and a retired one fails at call time
+// as a 404 the handler can only report as a generic 502. `llama-3.3-70b-versatile`
+// was decommissioned; this is a current model that supports JSON mode, which the
+// structured summary depends on. Check https://console.groq.com/docs/models
+// before changing it.
+export const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b'

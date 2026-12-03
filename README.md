@@ -9,16 +9,20 @@ built on Nuxt 4, Supabase, and Drizzle.
 - **Patient intake** — onboarding form with Zod validation (client + server), returning-patient
   recognition (match on name + DOB, prefill last history), and an optional preferred dentist.
 - **Voice intake** — record the patient; Deepgram transcribes and the fields are pre-filled for review.
-- **AI medical summary** — Groq (`llama-3.3-70b`) produces a structured clinical summary with
-  dental-relevant risk flags.
+- **AI medical summary** — Groq produces a structured clinical summary with dental-relevant risk
+  flags, generated from the intake panel or from any visit on the patient's timeline.
 - **Live status board** — Supabase Realtime board (expected / checked-in / in-progress / done), scoped
   per day and able to look ahead, so one page covers both walk-ins and who is still expected. Expected
   patients can be checked in from the board. Per-dentist filtering throughout (a dentist sees their
   patients + the unassigned pool).
 - **Scheduling** — book future appointments with an appointment length, a live day view, and
   one-click check-in that moves a booking straight onto the board. Bookings are refused when they
-  fall outside clinic hours or would double-book the chosen dentist; the clash is named so the front
-  desk can pick another slot. An unassigned booking goes to the pool and never clashes.
+  fall outside the chosen dentist's working hours or would double-book them; both the clash and the
+  hours are named so the front desk can pick another slot. An unassigned booking goes to the pool
+  and never clashes.
+- **Per-dentist working hours** — admins set each dentist's week: which days they work and the
+  window on each, so someone who works mornings only or is away on Thursdays cannot be booked then.
+  A dentist with no hours set falls back to the practice-wide window, so the feature is opt-in.
 - **Recalls** — patients overdue for a follow-up (last visit > 6 months, no upcoming appointment),
   with a one-click "Book" that deep-links into scheduling.
 - **Patient records** — a searchable directory and a per-patient timeline of every visit with its
@@ -47,6 +51,7 @@ Three roles, enforced by route middleware and in every API handler:
 | Consent forms (collect) | ✅ | ✅ | view |
 | AI summary | ✅ | — | ✅ |
 | Staff management | ✅ | — | — |
+| Working hours | ✅ set | view | view |
 | Audit log | ✅ | — | — |
 
 ## Tech stack
@@ -64,8 +69,13 @@ Three roles, enforced by route middleware and in every API handler:
 1. Install dependencies:
 
    ```bash
-   npm install
+   npm ci
    ```
+
+   `npm ci`, not `npm install` — `unctx` declares `oxc-parser` as an *optional* peer, and npm 11
+   and npm 10 resolve that differently. `npm install` on npm 11 drops the nested copy npm 10 needs
+   and the lock stops working on CI. Use `npm install` only when you mean to change a dependency,
+   and check the lock diff when you do.
 
 2. Create `.env` from the example and fill it in:
 
@@ -116,8 +126,13 @@ Providers → *Allow new users to sign up*).
 | `npm run dev` | Start the dev server |
 | `npm run build` | Production build |
 | `npm run preview` | Preview the production build |
+| `npm run seed` | Load demo data — 12 patients and 14 visits covering every screen state |
+| `npm run seed:clear` | Remove the demo data again |
 | `npx drizzle-kit generate` | Generate a migration from schema changes |
 | `npx drizzle-kit migrate` | Apply pending migrations |
+
+The seed matches patients on exact first name + last name + date of birth, so it can only ever
+touch its own records, and re-running it replaces the demo data rather than duplicating it.
 
 ## Deploy
 
