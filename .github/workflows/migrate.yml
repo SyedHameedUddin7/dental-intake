@@ -1,16 +1,34 @@
 name: Migrate
 
-# Vercel builds and deploys on its own when master moves (its Git integration).
-# It does not apply database migrations, so this does — Vercel never sees the
-# database credentials, and a preview deploy can never migrate production.
+# MANUAL ONLY. There is deliberately no `push` trigger.
+#
+# This workflow used to run on every push to master that touched a migration.
+# That is the wrong default for this repository right now: migrations 0013
+# (the double-booking exclusion constraint) and 0014 (indexes) are written but
+# intentionally unapplied, and 0013 CANNOT be applied blind — an exclusion
+# constraint is refused outright if any two existing rows already violate it,
+# and the ALTER TABLE aborts having named only one offending pair. Merging the
+# branch would have fired an automatic migration that failed partway.
+#
+# So: run it deliberately, from the Actions tab, having read what it is about
+# to do.
+#
+# Vercel builds and deploys on its own when master moves. It does not apply
+# migrations and never sees the database credentials, so a preview deploy can
+# never migrate production.
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'server/db/migrations/**'
-      - 'server/db/schema.ts'
-      - '.github/workflows/migrate.yml'
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type APPLY to confirm you intend to migrate PRODUCTION'
+        required: true
+        type: string
+        default: ''
+      skip_preflight:
+        description: 'Skip the double-booking pre-flight check (not recommended)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: migrate-production
@@ -20,8 +38,22 @@ jobs:
   migrate:
     name: Apply pending migrations
     runs-on: ubuntu-latest
+    # Keeps the GitHub environment protection rules and the scoped secret.
     environment: production
+
     steps:
+      # Checked before anything else, and before the database is touched at
+      # all, so a mistyped dispatch costs nothing.
+      - name: Confirm intent
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.confirm }}" != "APPLY" ]; then
+            echo "::error::Confirmation not given. Re-run and type APPLY in the confirm box."
+            echo "Nothing was connected to and nothing was changed."
+            exit 1
+          fi
+          echo "Confirmation accepted."
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -29,14 +61,98 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Check the tools this workflow needs are present
+        run: |
+          set -euo pipefail
+          # Fail with a clear reason rather than a confusing error later on.
+          command -v psql >/dev/null 2>&1 || {
+            echo "::error::psql is not available on this runner. The pre-flight check cannot run."
+            exit 1
+          }
+          psql --version
+
       - run: npm ci
 
-      - name: drizzle-kit migrate
+      # Read-only. A single SELECT; see the header of the .sql file. It is run
+      # BEFORE any migration so a refusal costs nothing but the time to notice.
+      - name: Pre-flight — look for existing double bookings
+        if: ${{ !inputs.skip_preflight }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          if [ -z "$DATABASE_URL" ]; then
+          set -euo pipefail
+          # No `set -x` anywhere in this file: it would echo the expanded
+          # connection string into the log. GitHub masks registered secrets,
+          # but not printing them at all is the better guarantee.
+          if [ -z "${DATABASE_URL:-}" ]; then
             echo "::error::DATABASE_URL secret is not set on the production environment."
             exit 1
           fi
+
+          # A database that has not been migrated at all has no visits table,
+          # and nothing to conflict. Treat that as "clear" rather than an error.
+          has_table=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA -c \
+            "select to_regclass('public.visits') is not null" 2>/dev/null || echo "CONNFAIL")
+
+          if [ "$has_table" = "CONNFAIL" ]; then
+            echo "::error::Could not reach the database to run the pre-flight check."
+            echo "Nothing was migrated."
+            exit 1
+          fi
+
+          if [ "$has_table" != "t" ]; then
+            echo "No public.visits table yet — nothing could conflict. Proceeding."
+            exit 0
+          fi
+
+          # -tA gives one bare line per row, so counting non-empty lines counts
+          # conflicting pairs.
+          conflicts=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA \
+            -f scripts/check-double-bookings.sql | grep -c . || true)
+
+          if [ "$conflicts" -gt 0 ]; then
+            echo "::error::Found $conflicts pair(s) of overlapping bookings for the same dentist."
+            echo ""
+            echo "Migration 0013 adds an exclusion constraint that makes those rows illegal."
+            echo "Postgres refuses to create such a constraint over data that already violates"
+            echo "it, so applying migrations now would fail partway through."
+            echo ""
+            echo "The conflicting pairs are listed below. Cancel or move ONE booking from each"
+            echo "pair in the app, then re-run this workflow."
+            echo ""
+            # Column headers only — this prints visit ids, provider name and
+            # times. No patient names, no contact details, no clinical data.
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/check-double-bookings.sql \
+              || true
+            echo ""
+            echo "Nothing was migrated."
+            exit 1
+          fi
+
+          echo "Pre-flight clear: no overlapping bookings. Safe to apply 0013."
+
+      - name: Apply pending migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::DATABASE_URL secret is not set on the production environment."
+            exit 1
+          fi
+          echo "Applying migrations to the production database."
           npx drizzle-kit migrate
+
+      - name: Report what is now applied
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ -n "${DATABASE_URL:-}" ] || exit 0
+          echo "Constraints and indexes added by 0013/0014, as they now stand:"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c \
+            "select conname from pg_constraint where conname = 'visits_no_double_booking'" || true
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c \
+            "select count(*) as perf_indexes from pg_indexes
+             where schemaname = 'public' and indexname like '%\_idx'" || true

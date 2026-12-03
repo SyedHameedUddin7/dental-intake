@@ -11,6 +11,7 @@
     "typecheck": "vue-tsc --build tsconfig.json && vue-tsc -p tsconfig.tests.json --noEmit",
     "seed": "node scripts/seed-demo.mjs",
     "seed:clear": "node scripts/seed-demo.mjs --clear",
+    "seed:local": "node scripts/test-db.mjs up && DEMO_DATABASE_URL=$(node scripts/test-db.mjs url) node scripts/seed-demo.mjs",
     "test": "vitest run tests/unit",
     "test:watch": "vitest tests/unit",
     "test:db:up": "node scripts/test-db.mjs up",

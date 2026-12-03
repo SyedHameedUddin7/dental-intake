@@ -1,7 +1,10 @@
 // Demo data for manual testing.
 //
-//   node scripts/seed-demo.mjs          seed (replaces any previous seed)
-//   node scripts/seed-demo.mjs --clear  remove the seed, leave everything else
+//   DEMO_DATABASE_URL=... node scripts/seed-demo.mjs          seed
+//   DEMO_DATABASE_URL=... node scripts/seed-demo.mjs --clear   remove the seed
+//
+// DEMO_DATABASE_URL is required and there is NO fallback to DATABASE_URL. See
+// scripts/demo-db-guard.mjs for why, and DEMO.md for how to set it.
 //
 // Only rows this script created are ever touched: a patient is matched on the
 // exact first name + last name + date of birth in SEED_PATIENTS below, so real
@@ -13,8 +16,25 @@
 
 import 'dotenv/config'
 import postgres from 'postgres'
+import { resolveDemoDatabaseUrl, describeTarget, DemoDbRefusal } from './demo-db-guard.mjs'
 
-const sql = postgres(process.env.DATABASE_URL, { prepare: false })
+// Assigned in main(), and only after the guard has said which database this is
+// allowed to write to. Deliberately not a module-level connection to
+// DATABASE_URL: `clearSeed()` below issues DELETEs, and the point of the guard
+// is that nothing opens a connection until the target has been named on purpose.
+let sql
+
+// The model recorded against the seeded AI summary.
+//
+// This must read as something the app could actually have produced. It used to
+// be a hardcoded Llama 3.3 id that Groq has since retired — so
+// the demo showed a summary attributed to a model this app can no longer call,
+// and a reviewer who checked would find a dead model id on the screen.
+//
+// server/utils/groq.ts is the source of truth; this mirrors its default because
+// a .mjs script cannot import the .ts module. tests/unit/seed-metadata.test.ts
+// fails if the two drift apart.
+const SEED_SUMMARY_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b'
 
 const DAY = 86_400_000
 const now = new Date()
@@ -98,6 +118,14 @@ async function clearSeed() {
 
 async function main() {
   const clearOnly = process.argv.includes('--clear')
+
+  // Throws DemoDbRefusal with an explanation if the target is unset, or is
+  // remote/identical to DATABASE_URL without an explicit acknowledgement.
+  // Applies to `--clear` exactly as it does to seeding — clearing is the
+  // destructive half.
+  const target = resolveDemoDatabaseUrl(process.env)
+  console.log(describeTarget(target))
+  sql = postgres(target.url, { prepare: false })
 
   const removed = await clearSeed()
   if (clearOnly) {
@@ -220,7 +248,7 @@ const visitFor = (name, n = 0) => visitId.filter((v) => v.name === name)[n]?.id 
       ${intakeId['Desmond Okafor']},
       ${'58-year-old attending for a permanent crown fitting. Managed type 2 diabetes on metformin and atrial fibrillation on warfarin. The anticoagulant is the main dental consideration: any procedure that draws blood needs a current INR and local haemostatic measures. Diabetes raises periodontal risk and slows healing, so a shorter recall interval is appropriate. No known drug allergies.'},
       ${JSON.stringify(desmondStructured)}::jsonb,
-      ${'llama-3.3-70b-versatile'},
+      ${SEED_SUMMARY_MODEL},
       ${creator.id}
     )`
 
@@ -297,5 +325,13 @@ const visitFor = (name, n = 0) => visitId.filter((v) => v.name === name)[n]?.id 
 }
 
 main()
-  .catch((e) => { console.error(e.message); process.exitCode = 1 })
-  .finally(() => sql.end({ timeout: 5 }))
+  .catch((e) => {
+    // A refusal is a usage message, not a crash: print it on its own, without
+    // a stack, because the whole value of it is that it is readable.
+    if (e instanceof DemoDbRefusal) console.error(`\nRefusing to run.\n\n${e.message}\n`)
+    else console.error(e.message)
+    process.exitCode = 1
+  })
+  // `sql` is undefined when the guard refused, which is the point — no
+  // connection was ever opened.
+  .finally(() => sql?.end({ timeout: 5 }))

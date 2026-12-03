@@ -134,10 +134,19 @@ Providers → *Allow new users to sign up*).
 | `npm run test:db:up` / `:down` | Start / remove the disposable Postgres for tests |
 | `npm run build` | Production build |
 | `npm run preview` | Preview the production build |
-| `npm run seed` | Load demo data — 12 patients and 14 visits covering every screen state |
-| `npm run seed:clear` | Remove the demo data again |
+| `npm run seed:local` | Start the disposable Postgres and load demo data into it |
+| `npm run seed` | Load demo data — 12 patients and 14 visits covering every screen state. Requires `DEMO_DATABASE_URL` |
+| `npm run seed:clear` | Remove the demo data again. Also requires `DEMO_DATABASE_URL` |
 | `npx drizzle-kit generate` | Generate a migration from schema changes |
 | `npx drizzle-kit migrate` | Apply pending migrations |
+
+**The seed reads `DEMO_DATABASE_URL` and never falls back to `DATABASE_URL`.** `seed:clear`
+deletes twelve patients and everything attached to them, and this project points production, local
+development and the demo at one Supabase database — so a muscle-memory `npm run seed:clear` in a
+shell holding production credentials was one keystroke from destroying live data. There is now no
+such path: both seed and clear refuse without an explicitly configured demo database, and any
+non-local host needs an acknowledgement on top of that. `npm run seed:local` does the safe thing
+in one command. See [DEMO.md](DEMO.md) for the details.
 
 The seed matches patients on exact first name + last name + date of birth, so it can only ever
 touch its own records, and re-running it replaces the demo data rather than duplicating it.
@@ -273,7 +282,9 @@ scripts/
 the board and its realtime updates, typed and spoken intake, the AI summary and how it is
 labelled, a booking conflict refused and a back-to-back booking accepted, per-dentist hours,
 insurance and consent, recalls and the patient deliberately excluded from them, and the audit
-trail showing all three roles. Run `npm run seed` first. Every name in it is synthetic.
+trail showing all three roles. It needs the demo data — `npm run seed:local` for a throwaway
+database, or see [DEMO.md](DEMO.md) for how to confirm the data is already there without reseeding.
+Every name in it is synthetic.
 
 ## Testing
 
