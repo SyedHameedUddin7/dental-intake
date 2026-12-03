@@ -142,6 +142,13 @@ Providers → *Allow new users to sign up*).
 The seed matches patients on exact first name + last name + date of birth, so it can only ever
 touch its own records, and re-running it replaces the demo data rather than duplicating it.
 
+It also gives the two demo dentists different working weeks — one full-time Monday to Friday with
+a short Friday, one part-time including a Saturday — so the per-dentist scheduling rules are
+visible without an admin configuring anything first. That part is deliberately asymmetric with
+the rest of the seed: working hours hang off a **real staff profile**, which the seed does not
+own, so they are written only for a dentist who has none, and `seed:clear` leaves them alone. A
+re-seed will not overwrite a week an admin set on purpose.
+
 ## Deploy
 
 Hosted on **Vercel**. Nitro detects Vercel and picks its own preset, so there is no

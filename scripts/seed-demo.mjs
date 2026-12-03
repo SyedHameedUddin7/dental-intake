@@ -237,6 +237,40 @@ const visitFor = (name, n = 0) => visitId.filter((v) => v.name === name)[n]?.id 
     }
   }
 
+  // --- working hours, so the per-dentist scheduling rules are visible ---
+  //
+  // Asymmetric with the rest of the seed on purpose. Everything else here
+  // hangs off a patient in SEED_PATIENTS, which this script owns outright and
+  // may replace freely. Working hours hang off a REAL staff profile, which it
+  // does not own: an admin may have set a dentist's week deliberately, and a
+  // demo re-seed must not overwrite that.
+  //
+  // So hours are only ever written for a dentist who has none, and `--clear`
+  // leaves them alone. The cost is that clearing the seed does not restore a
+  // dentist to "no hours configured"; the alternative cost was destroying real
+  // configuration, which is worse.
+  let hoursWritten = 0
+  for (const [dentist, week] of [
+    // Riya: full week, Monday to Friday, with a shorter Friday.
+    [riya, [[1, 9, 17], [2, 9, 17], [3, 9, 17], [4, 9, 17], [5, 9, 13]]],
+    // Sam: part time, and works a Saturday — so the schedule page shows two
+    // genuinely different weeks rather than two copies of the same one, and a
+    // booking refused for one dentist is bookable for the other.
+    [sam,  [[2, 11, 19], [3, 11, 19], [4, 11, 19], [6, 9, 14]]],
+  ]) {
+    const [existing] = await sql`
+      select count(*)::int as n from public.provider_hours where provider_id = ${dentist.id}`
+    if (existing.n > 0) continue
+
+    for (const [weekday, startHour, endHour] of week) {
+      await sql`
+        insert into public.provider_hours (provider_id, weekday, start_minute, end_minute)
+        values (${dentist.id}, ${weekday}, ${startHour * 60}, ${endHour * 60})
+        on conflict (provider_id, weekday) do nothing`
+      hoursWritten++
+    }
+  }
+
   // --- consents: signed, outdated and pending all represented ---
   const consents = [
     ['Maya Fernandes',   'hipaa',     '1.0', HIPAA_BODY,     monthsAgo(11)],
@@ -254,6 +288,11 @@ const visitFor = (name, n = 0) => visitId.filter((v) => v.name === name)[n]?.id 
   }
 
   console.log(`Seeded ${SEED_PATIENTS.length} patients, ${visits.length} visits, ${intakes.length} intakes, 1 AI summary, ${consents.length} consents.`)
+  console.log(
+    hoursWritten
+      ? `Set working hours for ${hoursWritten} dentist-day(s).`
+      : 'Working hours left as they were — every dentist already has some configured.',
+  )
   console.log(`Dentists used: ${riya.full_name} and ${sam.full_name}.`)
 }
 
