@@ -267,6 +267,14 @@ scripts/
   with-test-db.mjs  runs a command with TEST_DATABASE_URL set
 ```
 
+## Demo
+
+[`DEMO.md`](DEMO.md) is a fixed route through every feature in an order that tells a story:
+the board and its realtime updates, typed and spoken intake, the AI summary and how it is
+labelled, a booking conflict refused and a back-to-back booking accepted, per-dentist hours,
+insurance and consent, recalls and the patient deliberately excluded from them, and the audit
+trail showing all three roles. Run `npm run seed` first. Every name in it is synthetic.
+
 ## Testing
 
 ```bash
