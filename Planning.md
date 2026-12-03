@@ -10,8 +10,8 @@
 - [x] **AI layer** — Groq structured medical-history summary
 - [x] **Voice** — Deepgram transcription → structured intake
 - [x] **Realtime** — Supabase Realtime live status board (checked-in / in-progress / done)
-- [ ] **CI/CD + deploy** — GitHub Actions, then Vercel vs AWS (Amplify) — *next*
-- [~] **Polish** — audit logging ✅, README ✅; demo data + walkthrough video pending
+- [x] **CI/CD + deploy** — GitHub Actions (build + migration-drift check, migrate on master), Vercel
+- [~] **Polish** — audit logging ✅, README ✅, demo data (`npm run seed`) ✅; walkthrough video pending
 
 ## Phase 2 — practice-management depth
 
@@ -32,9 +32,11 @@
 ## Migrations
 
 `0000` schema · `0001` auth FK + profile trigger · `0002` RLS policies · `0003` visits realtime ·
-`0004` insurance fields · `0005` insurance status · `0006` consents
+`0004` insurance fields · `0005` insurance status · `0006` consents · `0007` consents RLS ·
+`0008` staff-only reads · `0009` drop signup trigger · `0010` visit duration
 
 ## Next
 
-CI/CD + deploy — GitHub Actions (lint/build/typecheck), then hosting (Vercel vs AWS Amplify),
-with migrations applied on deploy and the runtime env (`SUPABASE_SECRET_KEY`, Groq, Deepgram) set.
+A walkthrough video, and per-dentist working hours — bookings are currently held to one
+practice-wide window (`CLINIC_OPEN_HOUR`/`CLINIC_CLOSE_HOUR`), so a dentist who works
+mornings only, or is away on a given day, is not modelled.

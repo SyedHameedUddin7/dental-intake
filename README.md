@@ -119,6 +119,38 @@ Providers → *Allow new users to sign up*).
 | `npx drizzle-kit generate` | Generate a migration from schema changes |
 | `npx drizzle-kit migrate` | Apply pending migrations |
 
+## Deploy
+
+Hosted on **Vercel**. Nitro detects Vercel and picks its own preset, so there is no
+`vercel.json` and no build configuration to keep in step.
+
+1. Import the repo in Vercel. It detects Nuxt; leave the build settings alone.
+2. Set the environment variables from the table above. `DATABASE_URL` must use the
+   **transaction-mode pooler on port 6543** — Vercel runs the server as functions, and
+   session mode (5432) gives every instance its own Postgres backend until the
+   connection limit is reached. `server/db/index.ts` already sets `prepare: false`,
+   which transaction mode requires.
+3. Add `DATABASE_URL` as a GitHub Actions secret on a `production` environment, so the
+   migrate workflow can reach the database.
+
+Two workflows back this:
+
+| Workflow | Runs | Does |
+| --- | --- | --- |
+| `ci.yml` | every push and PR | `npm run build` (which typechecks), then checks that `schema.ts` has no changes missing a migration |
+| `migrate.yml` | pushes to `master` touching the schema or migrations | `drizzle-kit migrate` against production |
+
+CI needs no secrets: the server reads `DATABASE_URL` and the Supabase keys at runtime,
+not at build time, so a build never touches the database. Only the migrate workflow
+holds credentials, which is also why Vercel is never given them — a preview deploy
+cannot migrate production.
+
+Migrations and the Vercel deploy are triggered by the same push and do not wait for
+each other. For a migration that adds something the new code needs immediately, run
+the **Migrate** workflow manually first (it has `workflow_dispatch`), then push.
+
+**Free-tier Supabase pauses after about a week of inactivity**, which takes the deployed
+app down with it until you restore it from the dashboard. Worth knowing before sharing a link.
 ## Project structure
 
 ```

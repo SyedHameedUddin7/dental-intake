@@ -1,0 +1,42 @@
+name: Migrate
+
+# Vercel builds and deploys on its own when master moves (its Git integration).
+# It does not apply database migrations, so this does — Vercel never sees the
+# database credentials, and a preview deploy can never migrate production.
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'server/db/migrations/**'
+      - 'server/db/schema.ts'
+      - '.github/workflows/migrate.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: migrate-production
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply pending migrations
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: drizzle-kit migrate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::DATABASE_URL secret is not set on the production environment."
+            exit 1
+          fi
+          npx drizzle-kit migrate

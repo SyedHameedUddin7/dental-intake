@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# Cancel an in-flight run when the same branch is pushed again.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # There is no separate lint or typecheck script: `nuxt build` typechecks
+      # the app, so a type error fails the build. It needs no secrets — the
+      # server reads DATABASE_URL and the Supabase keys at runtime, not at
+      # build time — so nothing here touches the database.
+      - run: npm run build
+
+      # Catch a schema change that was committed without its migration.
+      - name: Check migrations are in sync with the schema
+        run: |
+          npx drizzle-kit generate --name ci_drift_check
+          if git diff --quiet --exit-code -- server/db/migrations; then
+            echo "No drift: schema.ts and the migration folder agree."
+          else
+            echo "::error::server/db/schema.ts has changes with no migration."
+            echo "Run 'npx drizzle-kit generate' and commit the result."
+            git --no-pager diff --stat -- server/db/migrations
+            exit 1
+          fi
