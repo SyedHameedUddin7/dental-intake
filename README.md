@@ -129,6 +129,7 @@ Providers → *Allow new users to sign up*).
 | `npm run test:all` | Unit + integration (starts the test database if needed) |
 | `npm run test:integration` | Integration tests only |
 | `npm run test:coverage` | Everything, with a V8 coverage report |
+| `psql "$DATABASE_URL" -f scripts/check-double-bookings.sql` | Read-only pre-flight check before applying migration `0013` |
 | `npm run test:smoke` | Boots the production build and checks nothing secret is served (needs `npm run build` first) |
 | `npm run test:db:up` / `:down` | Start / remove the disposable Postgres for tests |
 | `npm run build` | Production build |

@@ -71,24 +71,27 @@ Each was invisible in review and surfaced only by running something:
 `0011` provider hours · `0012` provider hours RLS · `0013` double-booking exclusion constraint ·
 `0014` performance indexes
 
-**`0013` and `0014` are written but not applied to production.** Before applying `0013`, check for
-rows that already conflict — an exclusion constraint cannot be created over existing overlaps:
+**`0013` and `0014` are written but not applied to production.**
 
-```sql
-SELECT a.id, b.id, a.provider_id, a.scheduled_at, b.scheduled_at
-FROM public.visits a
-JOIN public.visits b
-  ON a.provider_id = b.provider_id
- AND a.id < b.id
- AND tstzrange(a.scheduled_at, a.scheduled_at + make_interval(mins => a.duration_minutes))
-  && tstzrange(b.scheduled_at, b.scheduled_at + make_interval(mins => b.duration_minutes))
-WHERE a.provider_id IS NOT NULL
-  AND a.scheduled_at IS NOT NULL AND b.scheduled_at IS NOT NULL
-  AND a.status IN ('scheduled','checked_in','in_progress')
-  AND b.status IN ('scheduled','checked_in','in_progress');
+Before applying `0013`, run the read-only pre-flight check:
+
+```bash
+psql "$DATABASE_URL" -f scripts/check-double-bookings.sql
 ```
 
-Cancel or move anything it returns first.
+It is a single `SELECT` — no `INSERT`, `UPDATE`, `DELETE`, `ALTER` or `CREATE` — and lists every
+pair of bookings that already overlap for the same dentist. **No rows means `0013` will apply
+cleanly.** Any rows means cancel or move one booking in each pair first.
+
+This matters because an exclusion constraint cannot be created over rows that already violate it:
+the `ALTER TABLE` aborts having named only *one* offending pair, because that is all Postgres
+reports before it stops. The check lists them all at once.
+
+The query is a deliberate copy of the constraint's own expression, and
+`tests/integration/preflight-check.test.ts` asserts the two agree — planting rows that must be
+reported and rows that must not, then checking the script and the migration reach the same verdict
+on the same data. If someone edits one and not the other, those tests fail. (Verified: dropping
+the status filter from the check turns three of them red.)
 
 ## Next
 
