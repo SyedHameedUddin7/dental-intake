@@ -9,6 +9,7 @@ product context. This file covers the conventions that aren't obvious from the c
 ```bash
 npm ci                      # install — not `npm install`, see below
 npm run dev                 # dev server on :3000
+npm run typecheck           # vue-tsc; CI runs this, the build does not
 npm run build               # production build
 npm run seed                # demo data: 12 patients, 14 visits, every screen state
 npm run seed:clear          # remove it again
@@ -16,19 +17,23 @@ npx drizzle-kit generate    # generate a migration from server/db/schema.ts
 npx drizzle-kit migrate     # apply pending migrations
 ```
 
-There is no lint, test, or typecheck script — don't reference one. **`npm run build` does not
-typecheck**: `typescript.typeCheck` is unset and `vue-tsc` isn't installed, so a build passing
-says nothing about types. To actually check, run it transiently rather than adding it to the
-lockfile:
+There is no lint or test script — don't reference one. **`npm run build` does not typecheck**:
+`typescript.typeCheck` is unset, so a build passing says nothing about types. `npm run typecheck`
+is the separate gate, and CI runs both. The tree is currently clean, so any error it reports is
+one you introduced.
 
-```bash
-npx -y -p typescript@5 -p vue-tsc@2 vue-tsc --build tsconfig.json
-```
+The script uses `vue-tsc --build`, and `--build` is load-bearing: the root `tsconfig.json` is
+`"files": []` plus project references, so plain `-p tsconfig.json` checks nothing and exits 0.
 
-`--build` is required — the root `tsconfig.json` is `"files": []` plus project references, so
-`-p` alone silently checks nothing. That run reports **seven pre-existing errors**; treat only
-new ones as yours. Otherwise verify with `npm run build` and by exercising the page in
-`npm run dev`.
+Two typing quirks you will hit:
+
+- Drizzle's `.returning()` is typed as an array, so `const [row] = await db.insert(...)` is
+  `T | undefined`. Guard it with a 500 rather than asserting — a silent empty return otherwise
+  surfaces as "cannot read property 'id' of undefined".
+- `$fetch('/api/thing')` sometimes overflows TypeScript's recursion limit resolving the response
+  from the generated route map (TS2321, "excessive stack depth"). Pass the type explicitly —
+  `$fetch<Thing[]>('/api/thing')` — which is what the calls in `useProfile.ts` and `schedule.vue`
+  do and why.
 
 Install with `npm ci`. `unctx` declares `oxc-parser` as an *optional* peer, and npm 11 and npm 10
 build different trees from it; `npm install` on npm 11 strips the nested copy npm 10 needs, and CI

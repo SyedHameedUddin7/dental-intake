@@ -161,6 +161,8 @@ export default defineEventHandler(async (event) => {
       reason: input.reason || null,
     })
     .returning({ id: visits.id })
+  // Typed as an array by `.returning()`, so optional to the compiler.
+  if (!visit) throw createError({ statusCode: 500, statusMessage: 'Failed to book appointment' })
 
   await logAudit({
     actorId: userId,

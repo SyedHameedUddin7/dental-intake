@@ -13,7 +13,10 @@ export const useProfile = () => {
     // which is the real source of auth (the session cookie), not the client user ref.
     if (uid && profile.value?.id === uid) return profile.value
     try {
-      profile.value = await requestFetch('/api/me')
+      // Explicit generic: without it TypeScript resolves the response from the
+      // generated route map and the comparison blows its recursion limit
+      // (TS2321), which fails a typecheck while building fine.
+      profile.value = await requestFetch<{ id: string; role: string; fullName: string }>('/api/me')
       missingProfile.value = false
     } catch (e) {
       console.error('fetchProfile failed:', e)

@@ -54,7 +54,14 @@ export default defineEventHandler(async (event) => {
       smart_format: true,
       punctuate: true,
     })
-    transcript = response.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? ''
+    // transcribeFile returns a union: a synchronous transcription, or a bare
+    // acknowledgement when a callback URL was supplied. Only the first carries
+    // `results`. We never pass a callback, so the second arm is unreachable —
+    // but the union still has to be narrowed before the property exists.
+    transcript =
+      'results' in response
+        ? (response.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? '')
+        : ''
   } catch (e) {
     console.error('Deepgram transcription failed:', e)
     throw createError({ statusCode: 502, statusMessage: 'Transcription failed' })

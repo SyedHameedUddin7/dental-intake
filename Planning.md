@@ -42,8 +42,5 @@
 
 A walkthrough video.
 
-Known limits, deliberately left: production, local dev and the demo seed all point at one Supabase
-project, so there is no staging separation; and there is no typechecker wired up — `nuxt build`
-does not typecheck (`typescript.typeCheck` is unset and `vue-tsc` is not installed), and a run of
-it reports seven pre-existing errors, mostly `'x' is possibly undefined` on destructured Drizzle
-`returning()` results.
+Known limit, deliberately left: production, local dev and the demo seed all point at one Supabase
+project, so there is no staging separation.

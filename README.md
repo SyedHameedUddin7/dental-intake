@@ -124,6 +124,7 @@ Providers → *Allow new users to sign up*).
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start the dev server |
+| `npm run typecheck` | `vue-tsc` over the app, server and shared code |
 | `npm run build` | Production build |
 | `npm run preview` | Preview the production build |
 | `npm run seed` | Load demo data — 12 patients and 14 visits covering every screen state |
@@ -152,7 +153,7 @@ Two workflows back this:
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
-| `ci.yml` | every push and PR | `npm run build` (which typechecks), then checks that `schema.ts` has no changes missing a migration |
+| `ci.yml` | every push and PR | `npm run typecheck`, then `npm run build`, then checks that `schema.ts` has no changes missing a migration |
 | `migrate.yml` | pushes to `master` touching the schema or migrations | `drizzle-kit migrate` against production |
 
 CI needs no secrets: the server reads `DATABASE_URL` and the Supabase keys at runtime,

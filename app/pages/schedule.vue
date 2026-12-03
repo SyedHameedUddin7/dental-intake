@@ -218,14 +218,16 @@ async function openBook(preselect?: { id: string; name: string }) {
   bookOpen.value = true
   if (!providers.value.length) {
     try {
-      providers.value = await $fetch('/api/providers')
+      // Explicit generic — see the note in useProfile.ts: inferring this from
+      // the route map overflows TypeScript's recursion limit (TS2321).
+      providers.value = await $fetch<{ id: string; fullName: string }[]>('/api/providers')
     } catch {
       providers.value = []
     }
   }
   if (!providerHours.value.length) {
     try {
-      providerHours.value = await $fetch('/api/provider-hours')
+      providerHours.value = await $fetch<ProviderHours[]>('/api/provider-hours')
     } catch {
       providerHours.value = []
     }

@@ -70,6 +70,10 @@ export default defineEventHandler(async (event) => {
           createdBy: userId,
         })
         .returning({ id: patients.id })
+      // `.returning()` is typed as an array, so the row is optional to the
+      // compiler. An insert that returns nothing would otherwise surface as
+      // "cannot read property 'id' of undefined" further down.
+      if (!patient) throw createError({ statusCode: 500, statusMessage: 'Failed to create patient' })
       patientId = patient.id
     }
 
@@ -86,6 +90,7 @@ export default defineEventHandler(async (event) => {
         checkedInAt: new Date(),
       })
       .returning({ id: visits.id })
+    if (!visit) throw createError({ statusCode: 500, statusMessage: 'Failed to create visit' })
 
     const [intake] = await tx
       .insert(intakeSubmissions)
@@ -100,6 +105,7 @@ export default defineEventHandler(async (event) => {
         rawTranscript: input.rawTranscript || null,
       })
       .returning({ id: intakeSubmissions.id })
+    if (!intake) throw createError({ statusCode: 500, statusMessage: 'Failed to record intake' })
 
     return { patientId, intakeId: intake.id, visitId: visit.id }
   })
