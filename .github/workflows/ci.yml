@@ -4,6 +4,13 @@ on:
   push:
     branches: [master]
   pull_request:
+  # The smoke job is opt-in; this lets it be run deliberately.
+  workflow_dispatch:
+    inputs:
+      run_smoke:
+        description: 'Also run the production-build smoke suite'
+        type: boolean
+        default: true
 
 # Cancel an in-flight run when the same branch is pushed again.
 concurrency:
@@ -116,3 +123,47 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/postgres
         run: npx vitest run tests/integration
+
+  smoke:
+    name: Smoke (production build)
+    runs-on: ubuntu-latest
+
+    # Opt-in: it builds the app, boots `.output`, and talks to it over HTTP, so
+    # it is minutes rather than seconds. Run it manually, or by labelling a PR
+    # `smoke`, rather than on every push.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'smoke')
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      # No secrets. The suite plants its own fake credentials in the server's
+      # environment and asserts they never appear in anything the browser is
+      # sent, so it needs no real ones — and must not have any.
+      - name: Run the smoke suite
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+        run: npx vitest run --config vitest.smoke.config.ts

@@ -129,6 +129,7 @@ Providers → *Allow new users to sign up*).
 | `npm run test:all` | Unit + integration (starts the test database if needed) |
 | `npm run test:integration` | Integration tests only |
 | `npm run test:coverage` | Everything, with a V8 coverage report |
+| `npm run test:smoke` | Boots the production build and checks nothing secret is served (needs `npm run build` first) |
 | `npm run test:db:up` / `:down` | Start / remove the disposable Postgres for tests |
 | `npm run build` | Production build |
 | `npm run preview` | Preview the production build |
@@ -283,6 +284,21 @@ authenticated user with no profile, 403 for each role that must be refused, and 
 for each role that must be allowed. It also counts the files under `server/api` and fails if a
 route exists without a row in the matrix, so a new handler cannot ship without its gate being
 stated.
+
+### The smoke suite
+
+`npm run test:smoke` builds nothing itself — run `npm run build` first — but boots `.output` and
+talks to it over HTTP. It makes one assertion the other suites cannot: **no secret reaches the
+browser**. Fake credentials are planted in the server's environment and the suite asserts none of
+them appears in any served HTML or script.
+
+That is not theoretical in Nuxt. `runtimeConfig.public` is serialised into the HTML payload,
+`NUXT_*` env vars map into runtime config automatically, and a `useRuntimeConfig()` read in a
+component rather than a server route ships the value to every visitor — silently. A companion
+test asserts the public config *is* serialised, so the leak checks cannot pass by looking at an
+empty payload.
+
+It is opt-in in CI (`workflow_dispatch`, or a `smoke` label on a PR) because it costs a build.
 
 ### The test database
 

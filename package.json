@@ -17,7 +17,8 @@
     "test:db:down": "node scripts/test-db.mjs down",
     "test:integration": "node scripts/with-test-db.mjs vitest run tests/integration",
     "test:all": "node scripts/with-test-db.mjs vitest run tests/unit tests/integration",
-    "test:coverage": "node scripts/with-test-db.mjs vitest run --coverage tests/unit tests/integration"
+    "test:coverage": "node scripts/with-test-db.mjs vitest run --coverage tests/unit tests/integration",
+    "test:smoke": "node scripts/with-test-db.mjs vitest run --config vitest.smoke.config.ts"
   },
   "dependencies": {
     "@deepgram/sdk": "^5.7.0",
