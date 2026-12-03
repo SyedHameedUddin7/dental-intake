@@ -4,6 +4,11 @@ on:
   push:
     branches: [master]
   pull_request:
+    # `labeled` is not a default pull_request event — the defaults are opened,
+    # synchronize and reopened. Without it, adding the `smoke` label would do
+    # nothing at all, because no workflow run would be triggered to re-evaluate
+    # the smoke job's condition.
+    types: [opened, synchronize, reopened, labeled]
   # The smoke job is opt-in; this lets it be run deliberately.
   workflow_dispatch:
     inputs:
