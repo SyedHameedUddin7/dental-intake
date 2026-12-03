@@ -25,3 +25,6 @@ logs
 
 # Test coverage output
 coverage
+
+# Local-only report page (published as an artifact, not part of the app)
+.report
