@@ -6,7 +6,7 @@
  */
 import {
   createError, defineEventHandler, getQuery, getRouterParam,
-  readBody, readMultipartFormData, setResponseStatus,
+  readBody, readMultipartFormData, setResponseHeader, setResponseStatus,
 } from 'h3'
 import { assertDisposable } from './db-guard'
 
@@ -26,5 +26,5 @@ if (process.env.TEST_DATABASE_URL) {
 // here — the real ones from h3, not reimplementations.
 Object.assign(globalThis, {
   createError, defineEventHandler, getQuery, getRouterParam,
-  readBody, readMultipartFormData, setResponseStatus,
+  readBody, readMultipartFormData, setResponseHeader, setResponseStatus,
 })

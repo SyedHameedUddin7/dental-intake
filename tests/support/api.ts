@@ -22,6 +22,12 @@ export async function callHandler<T = unknown>(
     method?: 'get' | 'post' | 'put' | 'patch' | 'delete'
     path?: string
     body?: unknown
+    /**
+     * Multipart upload. `type` is sent as the part's Content-Type, which is
+     * what the handlers validate — so a test can send a real-sized buffer
+     * labelled as the wrong format and exercise the rejection path.
+     */
+    file?: { field: string; filename?: string; type?: string; data: Uint8Array }
     query?: Record<string, string>
   } = {},
 ): Promise<ApiResponse<T>> {
@@ -36,7 +42,16 @@ export async function callHandler<T = unknown>(
   for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, v)
 
   const init: RequestInit = { method: method.toUpperCase() }
-  if (opts.body !== undefined) {
+  if (opts.file) {
+    const form = new FormData()
+    form.append(
+      opts.file.field,
+      new Blob([opts.file.data as BlobPart], { type: opts.file.type ?? 'application/octet-stream' }),
+      opts.file.filename ?? 'upload.bin',
+    )
+    // No explicit content-type header: fetch sets the multipart boundary.
+    init.body = form
+  } else if (opts.body !== undefined) {
     init.body = JSON.stringify(opts.body)
     init.headers = { 'content-type': 'application/json' }
   }

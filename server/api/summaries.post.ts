@@ -4,6 +4,7 @@ import { db } from '../db'
 import { intakeSubmissions, patients, aiSummaries, profiles } from '../db/schema'
 import { summaryResultSchema, type SummaryResult } from '#shared/schemas/summary'
 import { getGroq, GROQ_MODEL } from '../utils/groq'
+import { SUMMARY_LIMIT, check } from '../utils/rateLimit'
 import { serverSupabaseUser } from '#supabase/server'
 
 const CAN_SUMMARIZE = ['admin', 'dentist']
@@ -42,6 +43,17 @@ export default defineEventHandler(async (event) => {
   if (!profile) throw createError({ statusCode: 404, statusMessage: 'Profile not found' })
   if (!CAN_SUMMARIZE.includes(profile.role)) {
     throw createError({ statusCode: 403, statusMessage: 'Forbidden' })
+  }
+
+  // After the role check, so an unauthorised caller cannot burn a dentist's
+  // quota. Each call is a paid Groq completion.
+  const quota = check(`summary:${userId}`, SUMMARY_LIMIT)
+  if (!quota.allowed) {
+    setResponseHeader(event, 'Retry-After', quota.retryAfterSeconds)
+    throw createError({
+      statusCode: 429,
+      statusMessage: `Too many summary requests — wait ${quota.retryAfterSeconds}s and try again`,
+    })
   }
 
   const parsedBody = z.object({ intakeId: z.uuid() }).safeParse(await readBody(event))

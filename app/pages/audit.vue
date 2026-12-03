@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AuditEntry, AuditActionType } from '#shared/schemas/audit'
+import type { AuditEntry, AuditActionType, AuditPage } from '#shared/schemas/audit'
 
 definePageMeta({ roles: ['admin'] })
 
@@ -25,10 +25,46 @@ const query = computed(() => ({
   action: actionFilter.value === 'all' ? '' : actionFilter.value,
   entityType: entityFilter.value === 'all' ? '' : entityFilter.value,
 }))
-const { data: entries } = await useFetch<AuditEntry[]>('/api/audit', {
+// First page, server-rendered. Reactive `query`, so changing a filter re-runs
+// this automatically — which must also discard anything already paged in.
+const { data: firstPage } = await useFetch<AuditPage>('/api/audit', {
   query,
   headers: useRequestHeaders(['cookie']),
 })
+
+// Pages fetched by "Load more", appended to the first.
+const more = ref<AuditEntry[]>([])
+const cursor = ref<string | null>(null)
+const loadingMore = ref(false)
+const loadError = ref('')
+
+watch(firstPage, (p) => {
+  // A filter changed: the old cursor points into a different result set.
+  more.value = []
+  loadError.value = ''
+  cursor.value = p?.nextCursor ?? null
+}, { immediate: true })
+
+const entries = computed<AuditEntry[]>(() => [...(firstPage.value?.entries ?? []), ...more.value])
+
+async function loadMore() {
+  if (!cursor.value || loadingMore.value) return
+  loadingMore.value = true
+  loadError.value = ''
+  try {
+    // Explicit generic: $fetch on a generated route map can overflow
+    // TypeScript's recursion limit (TS2321).
+    const next = await $fetch<AuditPage>('/api/audit', {
+      query: { ...query.value, cursor: cursor.value },
+    })
+    more.value.push(...next.entries)
+    cursor.value = next.nextCursor
+  } catch {
+    loadError.value = 'Could not load more entries.'
+  } finally {
+    loadingMore.value = false
+  }
+}
 
 const actionMeta: Record<AuditActionType, { color: 'neutral' | 'success' | 'info' | 'error'; icon: string }> = {
   view: { color: 'neutral', icon: 'i-lucide-eye' },
@@ -74,8 +110,32 @@ function detail(e: AuditEntry) {
             <p class="text-xs text-muted">{{ fmt(e.createdAt) }}</p>
           </div>
         </div>
-        <p v-if="!entries?.length" class="text-sm text-dimmed py-6 text-center">No audit entries.</p>
+        <p v-if="!entries.length" class="text-sm text-dimmed py-6 text-center">No audit entries.</p>
       </div>
+
+      <template v-if="cursor || loadError" #footer>
+        <UAlert
+          v-if="loadError"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-triangle-alert"
+          :description="loadError"
+          class="mb-3"
+        />
+        <div class="flex items-center justify-between gap-3">
+          <p class="text-xs text-muted">Showing {{ entries.length }} entries, newest first.</p>
+          <UButton
+            v-if="cursor"
+            size="sm"
+            variant="subtle"
+            icon="i-lucide-chevron-down"
+            :loading="loadingMore"
+            @click="loadMore"
+          >
+            Load more
+          </UButton>
+        </div>
+      </template>
     </UCard>
   </div>
 </template>
