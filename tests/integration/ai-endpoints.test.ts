@@ -19,8 +19,19 @@ import { closeDb, makeProfile, resetTables } from '../support/db'
 let frontDesk = ''
 let dentist = ''
 
-/** A buffer of `n` bytes. Contents are irrelevant — only the size is checked. */
+/** A buffer of `n` bytes that is not any recognisable format. */
 const bytes = (n: number) => new Uint8Array(n)
+
+/**
+ * `n` bytes that begin with a real WebM/EBML header, so the upload is what it
+ * claims to be. The handler sniffs the container now, so a zero-filled buffer
+ * is no longer a stand-in for a recording — which is the point of the check.
+ */
+const webm = (n: number) => {
+  const b = new Uint8Array(n)
+  b.set([0x1a, 0x45, 0xdf, 0xa3], 0)
+  return b
+}
 
 const postAudio = (data: Uint8Array, type: string) =>
   callHandler(voiceHandler, {
@@ -57,7 +68,7 @@ describe('POST /api/voice — upload validation', () => {
   it('accepts a recording exactly at the cap (off-by-one guard)', async () => {
     // Reaches the Deepgram call and fails there for want of a key — which is
     // the proof that it got PAST validation. A 413 here would be the bug.
-    const res = await postAudio(bytes(MAX_AUDIO_BYTES), 'audio/webm')
+    const res = await postAudio(webm(MAX_AUDIO_BYTES), 'audio/webm')
     expect(res.status).not.toBe(413)
     expect(res.status).not.toBe(415)
   })
@@ -72,7 +83,36 @@ describe('POST /api/voice — upload validation', () => {
   })
 
   it('accepts the codecs suffix Chrome appends', async () => {
-    const res = await postAudio(bytes(1024), 'audio/webm;codecs=opus')
+    const res = await postAudio(webm(1024), 'audio/webm;codecs=opus')
+    expect(res.status).not.toBe(415)
+  })
+
+  it('415s on a payload that is labelled audio but is not', async () => {
+    // The declared type is attacker-controlled. Deepgram bills per request, so
+    // a blob of zeroes called audio/webm used to cost money to reject.
+    const res = await postAudio(bytes(4096), 'audio/webm')
+    expect(res.status).toBe(415)
+    expect(res.statusMessage).toMatch(/not a recognisable audio recording/i)
+  })
+
+  it('415s when the bytes are audio but a different container than declared', async () => {
+    const ogg = new Uint8Array(1024)
+    ogg.set([...'OggS'].map((c) => c.charCodeAt(0)), 0)
+    const res = await postAudio(ogg, 'audio/webm')
+    expect(res.status).toBe(415)
+    expect(res.statusMessage).toMatch(/audio\/ogg.*audio\/webm/)
+  })
+
+  it.each([
+    ['Chrome', [0x1a, 0x45, 0xdf, 0xa3], 'audio/webm'],
+    ['Firefox', [...'OggS'].map((c) => c.charCodeAt(0)), 'audio/ogg'],
+  ])('still accepts what %s records', async (_browser, magic, type) => {
+    // Guards against the content check being tightened into something that
+    // breaks a real browser. Safari's MP4 has its magic at offset 4 and is
+    // covered in the unit tests.
+    const b = new Uint8Array(1024)
+    b.set(magic, 0)
+    const res = await postAudio(b, type)
     expect(res.status).not.toBe(415)
   })
 

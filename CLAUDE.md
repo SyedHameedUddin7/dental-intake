@@ -13,9 +13,12 @@ npm run typecheck           # vue-tsc; CI runs this, the build does not
 npm run build               # production build
 npm test                    # unit tests — pure functions, no DB, no Docker
 npm run test:all            # unit + integration (starts the test DB if needed)
-npm run test:db:up          # disposable Postgres on :55432
-npm run seed                # demo data: 12 patients, 14 visits, every screen state
-npm run seed:clear          # remove it again
+npm run test:db:up          # disposable Postgres on :55432 (idempotent)
+npm run test:db:status      # which migrations the disposable DB has
+npm run test:db:reset       # destroy and recreate it — the recovery path
+npm run seed:local          # demo data into a disposable Postgres — the safe one
+npm run seed                # demo data: 12 patients, 14 visits. Needs DEMO_DATABASE_URL
+npm run seed:clear          # remove it again. Also needs DEMO_DATABASE_URL
 npx drizzle-kit generate    # generate a migration from server/db/schema.ts
 npx drizzle-kit migrate     # apply pending migrations
 ```
@@ -49,6 +52,53 @@ Install with `npm ci`. `unctx` declares `oxc-parser` as an *optional* peer, and 
 build different trees from it; `npm install` on npm 11 strips the nested copy npm 10 needs, and CI
 then fails on `npm ci`. Use `npm install` only to change a dependency deliberately, and read the
 lock diff when you do.
+
+## Destructive commands — read before running either
+
+Two commands in this repository can damage something that cannot be restored from the tree. Both
+are gated, and the gates are the point rather than an inconvenience to route around.
+
+**Seeding and clearing.** `scripts/seed-demo.mjs` reads `DEMO_DATABASE_URL` and **never falls back
+to `DATABASE_URL`**. This matters because production, local development and the demo all point at
+one Supabase project: `seed:clear` deletes twelve patients and every visit, intake, consent and
+summary attached to them, so a muscle-memory `npm run seed:clear` in a shell holding production
+credentials was one keystroke from destroying live data.
+
+| What you want | What to run |
+| --- | --- |
+| Demo data locally | `npm run seed:local` — container, migrations, synthetic staff, demo data. Idempotent; run it as often as you like |
+| Same, explicitly | `DEMO_DATABASE_URL="$(node scripts/test-db.mjs url)" npm run seed` |
+| A separate demo Supabase project | Put its URL in `.env` as `DEMO_DATABASE_URL`, then `npm run seed`. A non-local host also needs `DEMO_DB_ACK` — the script prints the exact value if you forget |
+| Seed or clear the **shared production** database | **Don't.** There is no routine reason to, and the live demo data is the thing being protected |
+
+`test-db.mjs up` records what it applies in a `testdb_meta.applied` table and applies only what is
+missing, so it is safe to re-run. Each migration runs in one transaction with its tracking row, so
+a failure leaves neither behind and retrying is always safe. A container migrated before that table
+existed is adopted automatically if the last migration's objects are present; anything less is
+reported as partially initialised, and `npm run test:db:reset` is the recovery. **Don't add
+`IF NOT EXISTS` to application migrations to work around a re-run** — the runner's job is to not
+re-run them, and loosening the DDL would also loosen what production applies.
+
+`seed-demo.mjs` does not create staff: it attributes its data to existing profiles and throws
+without at least one dentist and one front-desk/admin. 0009 dropped the sign-up trigger, so a
+profile exists only because something inserted it — `scripts/seed-local-staff.mjs` writes both the
+`auth.users` row and the profile, and refuses any non-local host outright with no acknowledgement
+override.
+
+The guard lives in `scripts/demo-db-guard.mjs` as a pure function so it can be tested without a
+database; `tests/unit/seed-safety.test.ts` also asserts the wiring, including that the connection
+is opened only *after* the target is resolved and that `--clear` is gated the same as seeding.
+
+**Migrations.** Production migrations are **manual-only**: `.github/workflows/migrate.yml` has a
+`workflow_dispatch` trigger and nothing else — no `push`, no `pull_request`, no schedule. Running
+one requires typing `APPLY`, and the read-only `scripts/check-double-bookings.sql` pre-flight
+**always** runs first and cannot be skipped; if it finds overlapping bookings the workflow prints
+them and exits without migrating. Don't add a bypass input, don't add a trigger, and don't put
+`set -x` in that file — it would expand the connection string into the log.
+`tests/unit/migrate-workflow.test.ts` fails on all of those.
+
+Never apply a migration to production by hand, and never point `drizzle-kit migrate` at
+`DATABASE_URL` locally — `npm run test:db:up` is the database to experiment against.
 
 ## Two database paths — this shapes everything
 
@@ -167,8 +217,11 @@ the session TimeZone for DST. `0013` normalises with `AT TIME ZONE 'UTC'` to get
 `timestamp`, whose `+ interval` is immutable. Run a new migration against `npm run test:db:up`
 before committing it; `0013` was unapplicable as first written and the container is what caught it.
 
-`0013` and `0014` are **not applied to production**. An exclusion constraint cannot be created over
-rows that already conflict — see Planning.md for the pre-flight query.
+`0013` and `0014` are **not applied to production**, so double-booking rests on the application
+check in `appointments.post.ts` alone, which is racy under simultaneous requests. An exclusion
+constraint cannot be created over rows that already conflict — see Planning.md for the pre-flight
+query and the manual-dispatch procedure. Note that `npm run seed:local` *does* apply `0013`, so a
+locally seeded database is stricter than production; don't generalise from one to the other.
 
 ## UI conventions
 

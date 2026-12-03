@@ -5,6 +5,7 @@ import {
   ALLOWED_AUDIO_TYPES, MAX_AUDIO_BYTES, isAllowedAudioType,
   voiceExtractionSchema, type VoiceResult,
 } from '#shared/schemas/voice'
+import { sniffAudioType, typesAgree } from '../utils/fileType'
 import { getDeepgram, DEEPGRAM_MODEL } from '../utils/deepgram'
 import { getGroq, GROQ_MODEL } from '../utils/groq'
 import { VOICE_LIMIT, check } from '../utils/rateLimit'
@@ -77,6 +78,25 @@ export default defineEventHandler(async (event) => {
       statusCode: 415,
       statusMessage: `Unsupported audio format${audio.type ? ` (${audio.type})` : ''}. `
         + `Accepted: ${ALLOWED_AUDIO_TYPES.join(', ')}`,
+    })
+  }
+
+  // The declared type is the caller's claim; Deepgram bills on the request
+  // either way. Recognising the container costs nothing and keeps a payload
+  // that is not audio at all from turning into a charge. Only the container is
+  // checked — Chrome records WebM, Firefox Ogg and Safari MP4, and all three
+  // are legitimate.
+  const sniffedAudio = sniffAudioType(audio.data)
+  if (!sniffedAudio) {
+    throw createError({
+      statusCode: 415,
+      statusMessage: 'That upload is not a recognisable audio recording',
+    })
+  }
+  if (!typesAgree(sniffedAudio, audio.type)) {
+    throw createError({
+      statusCode: 415,
+      statusMessage: `Recording is a ${sniffedAudio} but was sent as ${audio.type}`,
     })
   }
 

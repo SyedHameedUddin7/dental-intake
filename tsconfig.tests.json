@@ -9,6 +9,10 @@
   // runs this as a second pass instead.
   "compilerOptions": {
     "target": "ESNext",
+    // scripts/demo-db-guard.mjs is plain ESM with JSDoc types, imported by
+    // tests/unit/seed-safety.test.ts. allowJs lets tsc infer from the JSDoc
+    // instead of the test having to assert `any` through a shim.
+    "allowJs": true,
     "module": "Preserve",
     "moduleResolution": "bundler",
     "lib": ["ESNext", "DOM"],

@@ -10,6 +10,7 @@ import {
   ALLOWED_CARD_TYPES,
   MAX_CARD_BYTES,
 } from '../../../utils/storage'
+import { sniffImageType, typesAgree } from '../../../utils/fileType'
 import { logAudit } from '../../../utils/audit'
 import { serverSupabaseUser } from '#supabase/server'
 
@@ -36,12 +37,31 @@ export default defineEventHandler(async (event) => {
 
   const form = await readMultipartFormData(event)
   const file = form?.find((p) => p.name === 'file' && p.filename)
-  if (!file || !file.data) throw createError({ statusCode: 400, statusMessage: 'No file uploaded' })
-  if (!file.type || !ALLOWED_CARD_TYPES.includes(file.type)) {
-    throw createError({ statusCode: 400, statusMessage: 'Card must be a PNG, JPEG or WebP image' })
-  }
+  if (!file || !file.data?.length) throw createError({ statusCode: 400, statusMessage: 'No file uploaded' })
+
+  // Size first: cheapest check, and the one that bounds everything after it.
   if (file.data.length > MAX_CARD_BYTES) {
-    throw createError({ statusCode: 400, statusMessage: 'Card image must be under 5 MB' })
+    throw createError({ statusCode: 413, statusMessage: 'Card image must be under 5 MB' })
+  }
+  if (!file.type || !ALLOWED_CARD_TYPES.includes(file.type)) {
+    throw createError({ statusCode: 415, statusMessage: 'Card must be a PNG, JPEG or WebP image' })
+  }
+
+  // The declared type is a claim by the caller. Check the bytes, and store what
+  // they actually are — the stored contentType is what the signed URL will
+  // serve this back as, so it should not be caller-controlled.
+  const sniffed = sniffImageType(file.data)
+  if (!sniffed) {
+    throw createError({
+      statusCode: 415,
+      statusMessage: 'That file is not a PNG, JPEG or WebP image',
+    })
+  }
+  if (!typesAgree(sniffed, file.type)) {
+    throw createError({
+      statusCode: 415,
+      statusMessage: `File is a ${sniffed} but was sent as ${file.type}`,
+    })
   }
 
   await ensureInsuranceBucket()
@@ -51,7 +71,7 @@ export default defineEventHandler(async (event) => {
   const admin = getSupabaseAdmin()
   const { error } = await admin.storage
     .from(INSURANCE_BUCKET)
-    .upload(path, file.data, { contentType: file.type, upsert: true })
+    .upload(path, file.data, { contentType: sniffed, upsert: true })
   if (error) throw createError({ statusCode: 502, statusMessage: `Upload failed: ${error.message}` })
 
   await db.update(patients).set({ insuranceCardPath: path, updatedAt: new Date() }).where(eq(patients.id, id.data))
