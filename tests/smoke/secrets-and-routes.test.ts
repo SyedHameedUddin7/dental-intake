@@ -25,6 +25,14 @@ const ENTRY = '.output/server/index.mjs'
 // up in something the browser is sent, a secret is leaking — and because these
 // are fakes, the test can assert on the exact string without ever putting a
 // real credential in the repo.
+/**
+ * The publishable key. Not a secret — the browser needs it — so this is the
+ * control: it MUST appear in the payload. If it stopped appearing, the leak
+ * assertions below would be inspecting an empty payload and passing for the
+ * wrong reason.
+ */
+const PUBLISHABLE_CANARY = 'sb_publishable_CANARY_this_one_is_meant_to_be_public'
+
 const CANARIES = {
   SUPABASE_SECRET_KEY: 'sb_secret_CANARY_must_never_reach_the_browser',
   SUPABASE_SERVICE_KEY: 'sb_service_CANARY_must_never_reach_the_browser',
@@ -64,10 +72,19 @@ beforeAll(async () => {
       DATABASE_URL: dbUrl,
       NITRO_PORT: String(PORT),
       PORT: String(PORT),
-      // A syntactically valid but unreachable project. The login page renders
-      // the client without needing the network; nothing here signs in.
-      SUPABASE_URL: process.env.SUPABASE_URL ?? 'https://canary.supabase.co',
-      SUPABASE_KEY: process.env.SUPABASE_KEY ?? 'sb_publishable_canary_value',
+      // NUXT_PUBLIC_*, not SUPABASE_URL/SUPABASE_KEY. The Supabase module
+      // reads those two at BUILD time into runtimeConfig.public, so setting
+      // them when spawning an already-built server does nothing. Because the
+      // values live under runtimeConfig.public, Nitro overrides them at
+      // runtime from NUXT_PUBLIC_* instead — which is what makes this suite
+      // independent of whether a .env happened to exist at build time.
+      //
+      // That distinction is not academic: locally the build picks up .env and
+      // the real publishable key is baked in, so the canary below never
+      // applied and the assertion was passing for the wrong reason. In CI,
+      // where there is no .env, it would have failed outright.
+      NUXT_PUBLIC_SUPABASE_URL: 'https://canary.supabase.co',
+      NUXT_PUBLIC_SUPABASE_KEY: PUBLISHABLE_CANARY,
     },
     stdio: 'pipe',
   })
@@ -120,17 +137,14 @@ describe('the built server does not leak secrets', () => {
   })
 
   it('DOES serialise public runtime config — so the tests above are meaningful', async () => {
-    // The mirror of the leak tests. Nuxt puts `runtimeConfig.public` into the
-    // HTML payload, and the browser needs the Supabase URL and publishable key
-    // to work at all. If this failed, nothing was being serialised and the
-    // assertions above would be passing for the wrong reason.
-    //
-    // Note the publishable key is baked in at BUILD time, not read from the
-    // server's environment at boot — which is why it is asserted by shape
-    // rather than against a planted canary.
+    // The mirror of the leak tests, and the reason they can be trusted. Nuxt
+    // serialises runtimeConfig.public into the HTML payload, and the browser
+    // needs the publishable key to work at all. If this failed, nothing was
+    // being serialised and every assertion above would be passing by looking
+    // at an empty payload.
     const { payload } = await fetchPageAndAssets('/login')
-    expect(payload).toMatch(/supabase/i)
-    expect(payload).toMatch(/sb_publishable_|supabase\.co/)
+    expect(payload).toContain(PUBLISHABLE_CANARY)
+    expect(payload).toContain('canary.supabase.co')
   })
 })
 
