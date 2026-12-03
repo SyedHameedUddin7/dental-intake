@@ -131,10 +131,12 @@ Providers → *Allow new users to sign up*).
 | `npm run test:coverage` | Everything, with a V8 coverage report |
 | `psql "$DATABASE_URL" -f scripts/check-double-bookings.sql` | Read-only pre-flight check before applying migration `0013` |
 | `npm run test:smoke` | Boots the production build and checks nothing secret is served (needs `npm run build` first) |
-| `npm run test:db:up` / `:down` | Start / remove the disposable Postgres for tests |
+| `npm run test:db:up` / `:down` | Start / remove the disposable Postgres for tests. `up` is idempotent |
+| `npm run test:db:status` | Show which migrations the disposable database has applied |
+| `npm run test:db:reset` | Destroy and recreate the disposable database |
 | `npm run build` | Production build |
 | `npm run preview` | Preview the production build |
-| `npm run seed:local` | Start the disposable Postgres and load demo data into it |
+| `npm run seed:local` | Disposable Postgres + migrations + synthetic staff + demo data, in one idempotent command |
 | `npm run seed` | Load demo data — 12 patients and 14 visits covering every screen state. Requires `DEMO_DATABASE_URL` |
 | `npm run seed:clear` | Remove the demo data again. Also requires `DEMO_DATABASE_URL` |
 | `npx drizzle-kit generate` | Generate a migration from schema changes |

@@ -11,10 +11,21 @@
 
 CREATE SCHEMA IF NOT EXISTS auth;
 
+-- The columns the migration history actually touches. `raw_user_meta_data` and
+-- `raw_app_meta_data` are read by the sign-up trigger that 0001 creates, 0008
+-- rewrites and 0009 drops. On a fully migrated database the trigger is gone by
+-- the end, so nothing reads them — but a database stopped part way through the
+-- history still has the trigger live, and inserting a user there fails with
+-- "record new has no field raw_user_meta_data" unless they exist. The stand-in
+-- should match what the migrations assume, not the narrower subset that happens
+-- to work when every migration has been applied.
 CREATE TABLE IF NOT EXISTS auth.users (
   id    uuid PRIMARY KEY,
   email text
 );
+
+ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS raw_user_meta_data jsonb DEFAULT '{}'::jsonb;
+ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS raw_app_meta_data  jsonb DEFAULT '{}'::jsonb;
 
 -- In Supabase this reads the verified JWT. Here it reads a GUC, so a test can
 -- say "act as this user" with `set local request.jwt.claim.sub = '<uuid>'` and

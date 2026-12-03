@@ -13,7 +13,9 @@ npm run typecheck           # vue-tsc; CI runs this, the build does not
 npm run build               # production build
 npm test                    # unit tests — pure functions, no DB, no Docker
 npm run test:all            # unit + integration (starts the test DB if needed)
-npm run test:db:up          # disposable Postgres on :55432
+npm run test:db:up          # disposable Postgres on :55432 (idempotent)
+npm run test:db:status      # which migrations the disposable DB has
+npm run test:db:reset       # destroy and recreate it — the recovery path
 npm run seed:local          # demo data into a disposable Postgres — the safe one
 npm run seed                # demo data: 12 patients, 14 visits. Needs DEMO_DATABASE_URL
 npm run seed:clear          # remove it again. Also needs DEMO_DATABASE_URL
@@ -64,10 +66,24 @@ credentials was one keystroke from destroying live data.
 
 | What you want | What to run |
 | --- | --- |
-| Demo data locally | `npm run seed:local` — starts the disposable Postgres, migrates, seeds |
+| Demo data locally | `npm run seed:local` — container, migrations, synthetic staff, demo data. Idempotent; run it as often as you like |
 | Same, explicitly | `DEMO_DATABASE_URL="$(node scripts/test-db.mjs url)" npm run seed` |
 | A separate demo Supabase project | Put its URL in `.env` as `DEMO_DATABASE_URL`, then `npm run seed`. A non-local host also needs `DEMO_DB_ACK` — the script prints the exact value if you forget |
 | Seed or clear the **shared production** database | **Don't.** There is no routine reason to, and the live demo data is the thing being protected |
+
+`test-db.mjs up` records what it applies in a `testdb_meta.applied` table and applies only what is
+missing, so it is safe to re-run. Each migration runs in one transaction with its tracking row, so
+a failure leaves neither behind and retrying is always safe. A container migrated before that table
+existed is adopted automatically if the last migration's objects are present; anything less is
+reported as partially initialised, and `npm run test:db:reset` is the recovery. **Don't add
+`IF NOT EXISTS` to application migrations to work around a re-run** — the runner's job is to not
+re-run them, and loosening the DDL would also loosen what production applies.
+
+`seed-demo.mjs` does not create staff: it attributes its data to existing profiles and throws
+without at least one dentist and one front-desk/admin. 0009 dropped the sign-up trigger, so a
+profile exists only because something inserted it — `scripts/seed-local-staff.mjs` writes both the
+`auth.users` row and the profile, and refuses any non-local host outright with no acknowledgement
+override.
 
 The guard lives in `scripts/demo-db-guard.mjs` as a pure function so it can be tested without a
 database; `tests/unit/seed-safety.test.ts` also asserts the wiring, including that the connection

@@ -72,8 +72,21 @@ exported would have destroyed live data with no prompt.
 The safe path — a throwaway Postgres in Docker, seeded and thrown away:
 
 ```bash
-npm run seed:local       # starts the disposable DB, migrates it, seeds it
+npm run seed:local
 ```
+
+That one command starts the container, applies the Supabase stand-ins and the migration history
+exactly once, creates four synthetic staff accounts (an admin, a front desk and two dentists), and
+runs the guarded demo seed. Every step is idempotent, so running it again is not an error — it
+reports what was already there. If it ever reports a database it cannot repair:
+
+```bash
+npm run test:db:status   # what is applied
+npm run test:db:reset    # destroy and recreate — it is disposable
+```
+
+Note that the local staff rows are **not working logins**: they exist so the demo seed has
+profiles to attribute data to. Real logins are created through Supabase Auth by an admin.
 
 Or explicitly:
 
