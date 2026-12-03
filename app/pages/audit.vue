@@ -27,7 +27,7 @@ const query = computed(() => ({
 }))
 // First page, server-rendered. Reactive `query`, so changing a filter re-runs
 // this automatically — which must also discard anything already paged in.
-const { data: firstPage } = await useFetch<AuditPage>('/api/audit', {
+const { data: firstPage, error, refresh } = await useFetch<AuditPage>('/api/audit', {
   query,
   headers: useRequestHeaders(['cookie']),
 })
@@ -97,7 +97,9 @@ function detail(e: AuditEntry) {
       </div>
     </div>
 
-    <UCard>
+    <FetchFailed v-if="error" :error="error" what="the audit log" :retry="refresh" />
+
+    <UCard v-else>
       <div class="divide-y divide-default">
         <div v-for="e in entries" :key="e.id" class="flex items-center gap-3 py-2.5 text-sm">
           <UBadge :color="actionMeta[e.action].color" :icon="actionMeta[e.action].icon" variant="subtle" size="sm" class="capitalize">

@@ -24,7 +24,7 @@ const today = toDateStr(new Date())
 const selectedDate = ref(today)
 const isToday = computed(() => selectedDate.value === today)
 
-const { data: appointments, refresh } = await useFetch<Appointment[]>('/api/appointments', {
+const { data: appointments, error: appointmentsError, refresh } = await useFetch<Appointment[]>('/api/appointments', {
   query: { date: selectedDate },
   headers: useRequestHeaders(['cookie']),
 })
@@ -281,7 +281,14 @@ async function book() {
       </div>
     </div>
 
-    <UCard>
+    <FetchFailed
+      v-if="appointmentsError"
+      :error="appointmentsError"
+      what="the day's appointments"
+      :retry="refresh"
+    />
+
+    <UCard v-else>
       <div class="divide-y divide-default">
         <div v-for="a in appointments" :key="a.id" class="flex items-center gap-3 py-3">
           <div class="text-center w-16 shrink-0">

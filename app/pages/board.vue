@@ -17,7 +17,7 @@ const selectedDate = ref(today)
 // Forward the session cookie so the authed endpoint resolves during SSR (plain
 // useFetch doesn't), giving a populated board on first paint rather than only
 // after the first realtime refresh.
-const { data: visits, refresh } = await useFetch<BoardVisit[]>('/api/visits', {
+const { data: visits, error, refresh } = await useFetch<BoardVisit[]>('/api/visits', {
   query: { date: selectedDate },
   headers: useRequestHeaders(['cookie']),
 })
@@ -118,7 +118,20 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <FetchFailed
+      v-if="error"
+      :error="error"
+      what="the board"
+      :retry="refresh"
+      class="mb-4"
+    />
+
+    <!--
+      Columns are hidden entirely on a failed fetch rather than shown empty.
+      Four columns reading "No patients" is indistinguishable from a quiet
+      morning, and on a status board that distinction is the whole point.
+    -->
+    <div v-else class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
       <section v-for="col in columns" :key="col.key" class="flex flex-col">
         <div class="flex items-center gap-2 mb-3">
           <UIcon :name="col.icon" class="size-4" :class="col.iconClass" />

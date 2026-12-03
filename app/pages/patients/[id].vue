@@ -20,7 +20,7 @@ const insStatusOptions = (['unverified', 'pending', 'verified', 'expired'] as co
 
 const route = useRoute()
 const { profile } = useProfile()
-const { data: patient } = await useFetch<PatientDetail>(`/api/patients/${route.params.id}`, {
+const { data: patient, error: patientError, refresh: refreshPatient } = await useFetch<PatientDetail>(`/api/patients/${route.params.id}`, {
   headers: useRequestHeaders(['cookie']),
 })
 
@@ -612,5 +612,15 @@ function fmtDateTime(iso: string | null) {
         <p v-if="!accessLog.length" class="text-sm text-dimmed py-2">No access recorded yet.</p>
       </div>
     </UCard>
+  </div>
+
+  <!--
+    Without this branch a failed fetch rendered nothing at all — `v-if="patient"`
+    was the only root, so the page was a blank screen with no explanation and
+    nothing to click.
+  -->
+  <div v-else-if="patientError" class="max-w-3xl mx-auto flex flex-col gap-4">
+    <UButton to="/patients" icon="i-lucide-arrow-left" label="Patients" color="neutral" variant="ghost" size="sm" class="-ml-2 self-start" />
+    <FetchFailed :error="patientError" what="this patient record" :retry="refreshPatient" />
   </div>
 </template>
