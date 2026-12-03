@@ -4,16 +4,10 @@ on:
   push:
     branches: [master]
   pull_request:
-    # `labeled` is not a default pull_request event — the defaults are opened,
-    # synchronize and reopened. Without it, adding the `smoke` label would do
-    # nothing at all, because no workflow run would be triggered to re-evaluate
-    # the smoke job's condition.
-    types: [opened, synchronize, reopened, labeled]
-  # The smoke job is opt-in; this lets it be run deliberately.
   workflow_dispatch:
     inputs:
       run_smoke:
-        description: 'Also run the production-build smoke suite'
+        description: 'Run the production-build smoke suite'
         type: boolean
         default: true
 
@@ -133,12 +127,21 @@ jobs:
     name: Smoke (production build)
     runs-on: ubuntu-latest
 
-    # Opt-in: it builds the app, boots `.output`, and talks to it over HTTP, so
-    # it is minutes rather than seconds. Run it manually, or by labelling a PR
-    # `smoke`, rather than on every push.
+    # Runs on every push and pull request.
+    #
+    # It was opt-in — a `smoke` label, or a manual dispatch — on the grounds
+    # that building and booting `.output` takes minutes rather than seconds.
+    # Two things make that the wrong trade here. The jobs run in parallel, so
+    # it barely moves the wall-clock time of a run; and this repository is
+    # public, so Actions minutes are free. Meanwhile the thing it checks is
+    # that no server-side secret reaches the browser, which is exactly the
+    # check that should not depend on somebody remembering to label the PR.
+    #
+    # The only way to skip it is to say so deliberately on a manual dispatch.
+    # That input used to be declared but never read, so unticking it ran the
+    # suite anyway.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'smoke')
+      github.event_name != 'workflow_dispatch' || inputs.run_smoke
 
     services:
       postgres:
