@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { z } from 'zod'
 import { createStaffSchema, type StaffMember, type StaffRole } from '#shared/schemas/staff'
+import {
+  WEEKDAYS,
+  WEEKDAY_LABEL,
+  minuteOptions,
+  type ProviderHours,
+} from '#shared/schemas/providerHours'
+import { CLINIC_CLOSE_HOUR, CLINIC_OPEN_HOUR, clinicHoursLabel } from '#shared/schemas/appointment'
 
 definePageMeta({ roles: ['admin'] })
 
@@ -57,6 +64,103 @@ function generatePassword() {
   let out = ''
   for (let i = 0; i < 10; i++) out += chars[Math.floor(Math.random() * chars.length)]
   form.password = `${out}!`
+}
+
+// --- Per-dentist working hours ---
+const { data: hours, refresh: refreshHours } = await useFetch<ProviderHours[]>('/api/provider-hours')
+
+const timeItems = minuteOptions()
+type DayDraft = { enabled: boolean; startMinute: number; endMinute: number }
+
+// Seeded for all seven days up front so every v-model below has a real target
+// from the first render.
+const week = reactive<Record<number, DayDraft>>(
+  Object.fromEntries(
+    WEEKDAYS.map((d) => [
+      d.value,
+      { enabled: false, startMinute: CLINIC_OPEN_HOUR * 60, endMinute: CLINIC_CLOSE_HOUR * 60 },
+    ]),
+  ),
+)
+
+const selectedProvider = ref<string>('')
+const providerItems = computed(() =>
+  (hours.value ?? []).map((h) => ({ label: h.fullName, value: h.providerId })),
+)
+const selectedHours = computed(
+  () => (hours.value ?? []).find((h) => h.providerId === selectedProvider.value) ?? null,
+)
+const isConfigured = computed(() => (selectedHours.value?.days.length ?? 0) > 0)
+
+const savingHours = ref(false)
+const hoursError = ref('')
+const hoursSaved = ref(false)
+
+// Pull the selected dentist's stored week into the editable draft. A weekday
+// with no stored row is simply a day they do not work.
+function loadWeek() {
+  const h = selectedHours.value
+  for (const d of WEEKDAYS) {
+    const row = h?.days.find((x) => x.weekday === d.value)
+    const draft = week[d.value]!
+    draft.enabled = !!row
+    draft.startMinute = row?.startMinute ?? CLINIC_OPEN_HOUR * 60
+    draft.endMinute = row?.endMinute ?? CLINIC_CLOSE_HOUR * 60
+  }
+}
+
+watch(
+  [hours, selectedProvider],
+  () => {
+    if (!selectedProvider.value && hours.value?.length) {
+      selectedProvider.value = hours.value[0]!.providerId
+      return
+    }
+    loadWeek()
+  },
+  { immediate: true },
+)
+
+// Clearing the banners belongs to switching dentist, not to reloading the
+// draft — saving refreshes the list, and that must not wipe its own success
+// message on the way back through loadWeek().
+watch(selectedProvider, () => {
+  hoursSaved.value = false
+  hoursError.value = ''
+})
+
+async function saveHours() {
+  if (!selectedProvider.value) return
+  hoursError.value = ''
+  hoursSaved.value = false
+
+  const days = WEEKDAYS.filter((d) => week[d.value]!.enabled).map((d) => ({
+    weekday: d.value,
+    startMinute: week[d.value]!.startMinute,
+    endMinute: week[d.value]!.endMinute,
+  }))
+  const bad = days.find((d) => d.endMinute <= d.startMinute)
+  if (bad) {
+    hoursError.value = `${WEEKDAY_LABEL[bad.weekday]}: the end time must be after the start time`
+    return
+  }
+
+  savingHours.value = true
+  try {
+    await $fetch(`/api/provider-hours/${selectedProvider.value}`, { method: 'PUT', body: { days } })
+    await refreshHours()
+    hoursSaved.value = true
+  } catch (e: any) {
+    hoursError.value = e?.data?.statusMessage || e?.statusMessage || 'Could not save working hours'
+  } finally {
+    savingHours.value = false
+  }
+}
+
+// Clearing every day removes the dentist's hours entirely, which puts them back
+// on the practice-wide window rather than making them unbookable.
+function clearWeek() {
+  for (const d of WEEKDAYS) week[d.value]!.enabled = false
 }
 
 async function submit() {
@@ -190,6 +294,70 @@ async function submit() {
         </div>
         <p v-if="!staff?.length" class="text-sm text-dimmed py-3">No staff yet.</p>
       </div>
+    </UCard>
+
+    <!-- Per-dentist working hours -->
+    <UCard>
+      <h2 class="font-medium text-highlighted">Working hours</h2>
+      <p class="text-sm text-muted mb-3">
+        When each dentist can be booked. A dentist with nothing set here stays bookable across the
+        practice-wide window ({{ clinicHoursLabel() }}), every day.
+      </p>
+
+      <div v-if="providerItems.length">
+        <UFormField label="Dentist">
+          <USelect v-model="selectedProvider" :items="providerItems" class="w-full sm:w-64" />
+        </UFormField>
+
+        <UAlert
+          v-if="!isConfigured"
+          class="mt-3"
+          color="info"
+          variant="subtle"
+          icon="i-lucide-info"
+          :title="`No hours set — bookable ${clinicHoursLabel()}, any day`"
+        />
+
+        <div class="mt-3 divide-y divide-default">
+          <div v-for="d in WEEKDAYS" :key="d.value" class="flex flex-wrap items-center gap-3 py-2">
+            <USwitch v-model="week[d.value]!.enabled" :aria-label="`Works ${d.label}`" />
+            <span
+              class="w-24 text-sm"
+              :class="week[d.value]!.enabled ? 'text-highlighted' : 'text-dimmed'"
+            >{{ d.label }}</span>
+
+            <template v-if="week[d.value]!.enabled">
+              <USelect v-model="week[d.value]!.startMinute" :items="timeItems" size="sm" class="w-28" />
+              <span class="text-sm text-muted">to</span>
+              <USelect v-model="week[d.value]!.endMinute" :items="timeItems" size="sm" class="w-28" />
+            </template>
+            <span v-else class="text-sm text-dimmed">Not working</span>
+          </div>
+        </div>
+
+        <UAlert
+          v-if="hoursError"
+          class="mt-3"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-triangle-alert"
+          :title="hoursError"
+        />
+        <UAlert
+          v-if="hoursSaved"
+          class="mt-3"
+          color="success"
+          variant="subtle"
+          icon="i-lucide-check-circle-2"
+          title="Working hours saved"
+        />
+
+        <div class="flex justify-end gap-2 mt-4">
+          <UButton label="Clear all days" color="neutral" variant="ghost" size="sm" @click="clearWeek" />
+          <UButton icon="i-lucide-save" label="Save hours" :loading="savingHours" @click="saveHours" />
+        </div>
+      </div>
+      <p v-else class="text-sm text-dimmed">No dentists yet — create one above first.</p>
     </UCard>
   </div>
 </template>

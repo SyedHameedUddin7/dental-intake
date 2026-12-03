@@ -1,4 +1,4 @@
-import { pgTable, pgEnum, uuid, text, date, jsonb, timestamp, integer } from 'drizzle-orm/pg-core';
+import { pgTable, pgEnum, uuid, text, date, jsonb, timestamp, integer, unique } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 export const userRole = pgEnum('user_role', ['admin', 'front_desk', 'dentist']);
@@ -50,6 +50,28 @@ export const visits = pgTable('visits', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Per-dentist working hours: one row per weekday a dentist works, so a weekday
+// with no row is a day off. A dentist with no rows at all falls back to the
+// practice-wide clinic hours, which is what keeps this table additive — adding
+// it changed no existing booking.
+export const providerHours = pgTable(
+  'provider_hours',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    providerId: uuid('provider_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    // 0 = Sunday … 6 = Saturday, matching JS Date#getDay().
+    weekday: integer('weekday').notNull(),
+    // Minutes from local midnight — see shared/schemas/providerHours.ts.
+    startMinute: integer('start_minute').notNull(),
+    endMinute: integer('end_minute').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('provider_hours_provider_weekday_key').on(t.providerId, t.weekday)],
+);
 
 export const intakeSubmissions = pgTable('intake_submissions', {
   id: uuid('id').primaryKey().defaultRandom(),

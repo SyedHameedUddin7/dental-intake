@@ -24,10 +24,15 @@ jobs:
 
       - run: npm ci
 
-      # There is no separate lint or typecheck script: `nuxt build` typechecks
-      # the app, so a type error fails the build. It needs no secrets — the
-      # server reads DATABASE_URL and the Supabase keys at runtime, not at
-      # build time — so nothing here touches the database.
+      # Note this is a build, not a typecheck: `typescript.typeCheck` is unset
+      # and vue-tsc isn't installed, so a type error does NOT fail this step.
+      # It catches broken imports, bad templates and anything that stops the app
+      # compiling. See CLAUDE.md for running a real typecheck transiently; it
+      # is not wired in here because the tree has pre-existing errors that would
+      # fail every run.
+      #
+      # Needs no secrets — the server reads DATABASE_URL and the Supabase keys
+      # at runtime, not at build time — so nothing here touches the database.
       - run: npm run build
 
       # Catch a schema change that was committed without its migration.

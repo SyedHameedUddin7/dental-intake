@@ -127,6 +127,7 @@ export default defineEventHandler(async (event): Promise<PatientDetail> => {
       history: it
         ? { allergies: it.allergies, conditions: it.conditions, medications: it.medications, symptoms: it.symptoms }
         : null,
+      intakeId: it?.id ?? null,
       summary: it ? (summaryByIntake.get(it.id) ?? null) : null,
     }
   })

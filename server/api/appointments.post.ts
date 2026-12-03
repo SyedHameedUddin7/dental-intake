@@ -2,13 +2,14 @@ import { z } from 'zod'
 import { and, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../db'
-import { visits, patients, profiles } from '../db/schema'
+import { visits, patients, profiles, providerHours } from '../db/schema'
 import {
   CLINIC_CLOSE_HOUR,
   CLINIC_OPEN_HOUR,
   clinicHoursLabel,
   createAppointmentSchema,
 } from '#shared/schemas/appointment'
+import { WEEKDAY_LABEL, rangeLabel } from '#shared/schemas/providerHours'
 import { logAudit } from '../utils/audit'
 import { serverSupabaseUser } from '#supabase/server'
 
@@ -47,12 +48,55 @@ export default defineEventHandler(async (event) => {
   const startsAt = new Date(input.scheduledAt)
   const endsAt = new Date(startsAt.getTime() + input.durationMinutes * 60_000)
 
-  // Keep the booking inside the working day. Local hours, matching how the
-  // board and schedule derive their day boundaries.
-  const startHour = startsAt.getHours() + startsAt.getMinutes() / 60
-  const endHour = endsAt.getHours() + endsAt.getMinutes() / 60
+  // Local minutes from midnight, matching how the board and schedule derive
+  // their day boundaries and how provider_hours stores its windows.
+  const startMinute = startsAt.getHours() * 60 + startsAt.getMinutes()
+  const endMinute = endsAt.getHours() * 60 + endsAt.getMinutes()
   const spillsPastMidnight = endsAt.getDate() !== startsAt.getDate()
-  if (startHour < CLINIC_OPEN_HOUR || spillsPastMidnight || endHour > CLINIC_CLOSE_HOUR) {
+
+  // A named dentist is held to their own working hours when any are configured.
+  // With none, and for the unassigned pool, the practice-wide window applies —
+  // that fallback is what keeps every dentist bookable before an admin has
+  // filled anything in.
+  let providerName: string | null = null
+  let ownHours: { weekday: number; startMinute: number; endMinute: number }[] = []
+  if (input.providerId) {
+    const [prov] = await db
+      .select({ fullName: profiles.fullName })
+      .from(profiles)
+      .where(eq(profiles.id, input.providerId))
+      .limit(1)
+    providerName = prov?.fullName ?? null
+    ownHours = await db
+      .select({
+        weekday: providerHours.weekday,
+        startMinute: providerHours.startMinute,
+        endMinute: providerHours.endMinute,
+      })
+      .from(providerHours)
+      .where(eq(providerHours.providerId, input.providerId))
+  }
+
+  if (ownHours.length) {
+    const who = providerName ?? 'That dentist'
+    const day = ownHours.find((h) => h.weekday === startsAt.getDay())
+    if (!day) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: `${who} does not work on ${WEEKDAY_LABEL[startsAt.getDay()]}s`,
+      })
+    }
+    if (startMinute < day.startMinute || spillsPastMidnight || endMinute > day.endMinute) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: `${who} works ${rangeLabel(day.startMinute, day.endMinute)} on ${WEEKDAY_LABEL[day.weekday]}s — this one would fall outside that`,
+      })
+    }
+  } else if (
+    startMinute < CLINIC_OPEN_HOUR * 60 ||
+    spillsPastMidnight ||
+    endMinute > CLINIC_CLOSE_HOUR * 60
+  ) {
     throw createError({
       statusCode: 400,
       statusMessage: `Appointments run ${clinicHoursLabel()} — this one would finish outside opening hours`,

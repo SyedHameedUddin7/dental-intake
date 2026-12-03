@@ -78,6 +78,20 @@
       "when": 1790856651837,
       "tag": "0010_visit_duration",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796313722725,
+      "tag": "0011_provider_hours",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796313737235,
+      "tag": "0012_provider_hours_rls",
+      "breakpoints": true
     }
   ]
 }

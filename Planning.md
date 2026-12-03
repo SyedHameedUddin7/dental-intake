@@ -26,6 +26,8 @@
 - [x] **Audit trail** — who viewed/changed records; admin viewer + per-patient access log
 - [x] **Consent forms / e-signature** — HIPAA, treatment, financial; versioned + signature snapshot
 - [x] **Scheduling** — appointment booking + live day view; check-in flows to the board
+- [x] **Per-dentist working hours** — admins set each dentist's week; bookings are held to it, with
+      a fallback to the practice-wide window when none are set
 - [x] **Recall / follow-up** — overdue patients (last visit > 6mo, no upcoming appt) → one-click book
 - [x] **Staff management** — admins create/remove logins in-app
 
@@ -33,10 +35,15 @@
 
 `0000` schema · `0001` auth FK + profile trigger · `0002` RLS policies · `0003` visits realtime ·
 `0004` insurance fields · `0005` insurance status · `0006` consents · `0007` consents RLS ·
-`0008` staff-only reads · `0009` drop signup trigger · `0010` visit duration
+`0008` staff-only reads · `0009` drop signup trigger · `0010` visit duration ·
+`0011` provider hours · `0012` provider hours RLS
 
 ## Next
 
-A walkthrough video, and per-dentist working hours — bookings are currently held to one
-practice-wide window (`CLINIC_OPEN_HOUR`/`CLINIC_CLOSE_HOUR`), so a dentist who works
-mornings only, or is away on a given day, is not modelled.
+A walkthrough video.
+
+Known limits, deliberately left: production, local dev and the demo seed all point at one Supabase
+project, so there is no staging separation; and there is no typechecker wired up — `nuxt build`
+does not typecheck (`typescript.typeCheck` is unset and `vue-tsc` is not installed), and a run of
+it reports seven pre-existing errors, mostly `'x' is possibly undefined` on destructured Drizzle
+`returning()` results.
