@@ -8,6 +8,9 @@ import {
 import { getDeepgram, DEEPGRAM_MODEL } from '../utils/deepgram'
 import { getGroq, GROQ_MODEL } from '../utils/groq'
 import { VOICE_LIMIT, check } from '../utils/rateLimit'
+import {
+  COMPLETION_TIMEOUT_MS, TRANSCRIBE_TIMEOUT_MS, classifyUpstreamError, withTimeout,
+} from '../utils/aiError'
 import { serverSupabaseUser } from '#supabase/server'
 
 const CAN_CREATE = ['admin', 'front_desk']
@@ -83,11 +86,15 @@ export default defineEventHandler(async (event) => {
 
   let transcript: string
   try {
-    const response = await deepgram.listen.v1.media.transcribeFile(audio.data, {
-      model: DEEPGRAM_MODEL,
-      smart_format: true,
-      punctuate: true,
-    })
+    const response = await withTimeout(
+      deepgram.listen.v1.media.transcribeFile(audio.data, {
+        model: DEEPGRAM_MODEL,
+        smart_format: true,
+        punctuate: true,
+      }),
+      TRANSCRIBE_TIMEOUT_MS,
+      'Transcription',
+    )
     // transcribeFile returns a union: a synchronous transcription, or a bare
     // acknowledgement when a callback URL was supplied. Only the first carries
     // `results`. We never pass a callback, so the second arm is unreachable —
@@ -97,34 +104,51 @@ export default defineEventHandler(async (event) => {
         ? (response.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? '')
         : ''
   } catch (e) {
-    console.error('Deepgram transcription failed:', e)
-    throw createError({ statusCode: 502, statusMessage: 'Transcription failed' })
+    const failure = classifyUpstreamError(e, 'Transcription')
+    console.error('Deepgram transcription failed:', failure.logDetail, e)
+    throw createError({ statusCode: failure.statusCode, statusMessage: failure.statusMessage })
   }
 
   if (!transcript.trim()) {
-    // Nothing recognized — return an empty structure rather than erroring.
-    return { transcript: '', fields: { allergies: [], conditions: [], medications: [], symptoms: '' } } satisfies VoiceResult
+    // Nothing recognised. Not an error — a silent or unintelligible recording
+    // is a normal thing to happen — but the caller is told so explicitly
+    // rather than being handed an empty result it cannot interpret.
+    return {
+      transcript: '',
+      fields: { allergies: [], conditions: [], medications: [], symptoms: '' },
+      status: 'no_speech',
+    } satisfies VoiceResult
   }
 
   let fields
   try {
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      temperature: 0.1,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: STRUCTURE_PROMPT },
-        { role: 'user', content: transcript },
-      ],
-    })
+    const completion = await withTimeout(
+      groq.chat.completions.create({
+        model: GROQ_MODEL,
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: STRUCTURE_PROMPT },
+          { role: 'user', content: transcript },
+        ],
+      }),
+      COMPLETION_TIMEOUT_MS,
+      'Field extraction',
+    )
     const raw = completion.choices[0]?.message?.content ?? ''
     fields = voiceExtractionSchema.parse(JSON.parse(raw))
   } catch (e) {
-    console.error('Transcript structuring failed:', e)
-    // Transcription still succeeded — hand back the raw transcript so staff
-    // can fill the form manually.
-    return { transcript, fields: { allergies: [], conditions: [], medications: [], symptoms: '' } } satisfies VoiceResult
+    // Transcription succeeded, so this is a partial success, not a failure:
+    // hand back the transcript and SAY that the fields are missing because
+    // extraction broke, not because the patient said nothing.
+    const failure = classifyUpstreamError(e, 'Field extraction')
+    console.error('Transcript structuring failed:', failure.logDetail, e)
+    return {
+      transcript,
+      fields: { allergies: [], conditions: [], medications: [], symptoms: '' },
+      status: 'extraction_failed',
+    } satisfies VoiceResult
   }
 
-  return { transcript, fields } satisfies VoiceResult
+  return { transcript, fields, status: 'ok' } satisfies VoiceResult
 })

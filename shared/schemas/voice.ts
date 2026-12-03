@@ -39,10 +39,31 @@ export const voiceExtractionSchema = z.object({
   symptoms: z.string(),
 })
 
+/**
+ * How much of the pipeline actually worked.
+ *
+ * Empty `fields` used to be ambiguous — it meant "the patient mentioned no
+ * allergies" and "the extraction step failed" equally, and staff had no way to
+ * tell which. Naming the outcome lets the UI say "nothing to prefill" in one
+ * case and "check the transcript and fill this in yourself" in the other.
+ */
+export const VOICE_STATUS = ['ok', 'no_speech', 'extraction_failed'] as const
+export type VoiceStatus = (typeof VOICE_STATUS)[number]
+
 export const voiceResultSchema = z.object({
   transcript: z.string(),
   fields: voiceExtractionSchema,
+  status: z.enum(VOICE_STATUS),
 })
+
+/** Human-readable explanation of a non-ok outcome, for the UI to show. */
+export const VOICE_STATUS_NOTE: Record<VoiceStatus, string> = {
+  ok: '',
+  no_speech: 'No speech was recognised in that recording. Try again, or fill the form in directly.',
+  extraction_failed:
+    'The recording was transcribed, but the details could not be pulled out of it automatically. '
+    + 'Read the transcript below and complete the fields yourself.',
+}
 
 export type VoiceExtraction = z.infer<typeof voiceExtractionSchema>
 export type VoiceResult = z.infer<typeof voiceResultSchema>

@@ -5,6 +5,7 @@ import { intakeSubmissions, patients, aiSummaries, profiles } from '../db/schema
 import { summaryResultSchema, type SummaryResult } from '#shared/schemas/summary'
 import { getGroq, GROQ_MODEL } from '../utils/groq'
 import { SUMMARY_LIMIT, check } from '../utils/rateLimit'
+import { COMPLETION_TIMEOUT_MS, classifyUpstreamError, withTimeout } from '../utils/aiError'
 import { serverSupabaseUser } from '#supabase/server'
 
 const CAN_SUMMARIZE = ['admin', 'dentist']
@@ -85,20 +86,28 @@ export default defineEventHandler(async (event) => {
 
   let result: SummaryResult
   try {
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: JSON.stringify(context) },
-      ],
-    })
+    const completion = await withTimeout(
+      groq.chat.completions.create({
+        model: GROQ_MODEL,
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: JSON.stringify(context) },
+        ],
+      }),
+      COMPLETION_TIMEOUT_MS,
+      'The summary service',
+    )
     const raw = completion.choices[0]?.message?.content ?? ''
     result = summaryResultSchema.parse(JSON.parse(raw))
   } catch (e) {
-    console.error('AI summary generation failed:', e)
-    throw createError({ statusCode: 502, statusMessage: 'AI summary generation failed' })
+    // Classified rather than collapsed into a bare 502: a retired model, a bad
+    // key and a busy provider need three different responses, and only the log
+    // should carry the operator detail.
+    const failure = classifyUpstreamError(e, 'The summary service')
+    console.error('AI summary generation failed:', failure.logDetail, e)
+    throw createError({ statusCode: failure.statusCode, statusMessage: failure.statusMessage })
   }
 
   const [saved] = await db
