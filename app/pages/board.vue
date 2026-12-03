@@ -99,7 +99,13 @@ onUnmounted(() => {
       </div>
 
       <div class="ml-auto flex items-center gap-2">
-        <UInput v-model="selectedDate" type="date" icon="i-lucide-calendar" />
+        <!-- Icon-only control: the calendar glyph is decoration, not a name. -->
+        <UInput
+          v-model="selectedDate"
+          type="date"
+          icon="i-lucide-calendar"
+          aria-label="Show the board for this date"
+        />
         <UButton
           v-if="!isToday"
           label="Today"

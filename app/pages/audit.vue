@@ -92,8 +92,25 @@ function detail(e: AuditEntry) {
         <p class="text-sm text-muted">Who viewed or changed records, and when.</p>
       </div>
       <div class="ml-auto flex items-center gap-2">
-        <USelect v-model="entityFilter" :items="entityItems" size="sm" class="w-36" />
-        <USelect v-model="actionFilter" :items="actionItems" size="sm" class="w-36" />
+        <!--
+          Toolbar filters with no visible label: sighted users read the current
+          value ("All records" / "All actions"), a screen reader otherwise gets
+          two unnamed comboboxes side by side.
+        -->
+        <USelect
+          v-model="entityFilter"
+          :items="entityItems"
+          size="sm"
+          class="w-36"
+          aria-label="Filter by record type"
+        />
+        <USelect
+          v-model="actionFilter"
+          :items="actionItems"
+          size="sm"
+          class="w-36"
+          aria-label="Filter by action"
+        />
       </div>
     </div>
 
