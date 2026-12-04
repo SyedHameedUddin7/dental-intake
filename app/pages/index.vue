@@ -1,11 +1,12 @@
 <script setup lang="ts">
 const user = useSupabaseUser()
 const supabase = useSupabaseClient()
-const { profile, missingProfile, fetchProfile } = useProfile()
+const { profile, missingProfile, fetchProfile, clearProfile } = useProfile()
 await fetchProfile()
 
 async function signOut() {
   await supabase.auth.signOut()
+  clearProfile()
   navigateTo('/login')
 }
 
