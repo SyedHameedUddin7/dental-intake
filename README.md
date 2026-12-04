@@ -169,8 +169,10 @@ Hosted on **Vercel**. Nitro detects Vercel and picks its own preset, so there is
 2. Set the environment variables from the table above. `DATABASE_URL` must use the
    **transaction-mode pooler on port 6543** — Vercel runs the server as functions, and
    session mode (5432) gives every instance its own Postgres backend until the
-   connection limit is reached. `server/db/index.ts` already sets `prepare: false`,
-   which transaction mode requires.
+   connection limit is reached. `server/db/index.ts` sets `prepare: false`, which
+   transaction mode requires, and `max: 1`: each warm function instance has its own
+   module scope and so its own pool, so a default pool size multiplies by the number
+   of live instances and exhausts the pooler under load.
 3. Add `DATABASE_URL` as a GitHub Actions secret on a `production` environment, so the
    migrate workflow can reach the database.
 
