@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import type { BoardVisit, VisitStatus } from '#shared/schemas/visit'
-import { toLocalDateStr } from '#shared/dates'
+import { PRACTICE_TIME_ZONE, practiceDateStr } from '#shared/dates'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
 
 const supabase = useSupabaseClient()
 const { profile } = useProfile()
 
-// Local YYYY-MM-DD (not toISOString, which would shift by timezone).
-// Local date parts, never toISOString() — see the note in #shared/dates.
-const toDateStr = toLocalDateStr
-const today = toDateStr(new Date())
+// "Today" on the practice's calendar, so SSR (UTC on Vercel) and the browser
+// agree — see the practice-timezone helpers in #shared/dates.
+const today = practiceDateStr()
 const selectedDate = ref(today)
 
 // useFetch re-runs automatically when the `date` query ref changes.
@@ -61,7 +60,7 @@ function initials(v: BoardVisit) {
 
 function fmtTime(iso: string | null) {
   if (!iso) return ''
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: PRACTICE_TIME_ZONE })
 }
 
 async function setStatus(id: string, status: VisitStatus) {

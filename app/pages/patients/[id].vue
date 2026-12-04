@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PatientDetail, TimelineVisit } from '#shared/schemas/patient'
+import { PRACTICE_TIME_ZONE } from '#shared/dates'
 import type { InsuranceStatus } from '#shared/schemas/insurance'
 import type { AuditEntry } from '#shared/schemas/audit'
 import type { SummaryStructured } from '#shared/schemas/summary'
@@ -153,7 +154,9 @@ async function loadAccessLog() {
   }
 }
 function fmtLog(iso: string) {
-  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  return new Date(iso).toLocaleString([], {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: PRACTICE_TIME_ZONE,
+  })
 }
 
 // --- Consent forms / e-signature ---
@@ -257,11 +260,30 @@ const statusMeta: Record<string, { label: string; color: 'info' | 'warning' | 's
 }
 const meta = (s: string) => statusMeta[s] ?? { label: s, color: 'neutral' as const }
 
+/**
+ * A timestamp, read on the practice's clock.
+ *
+ * Not the same thing as fmtDay below, and the difference is not cosmetic:
+ * a timestamp is an instant and needs a zone to be read in, while a `date`
+ * column is a calendar day with no time and no zone at all.
+ */
 function fmtDate(iso: string | null) {
-  return iso ? new Date(iso).toLocaleDateString() : '—'
+  return iso ? new Date(iso).toLocaleDateString([], { timeZone: PRACTICE_TIME_ZONE }) : '—'
+}
+/**
+ * A date-only value such as `1987-03-14`.
+ *
+ * `new Date('1987-03-14')` is parsed as UTC midnight, so formatting it on a
+ * Boston clock renders the 13th. Reading it back in UTC is what keeps a date
+ * of birth the date it actually is.
+ */
+function fmtDay(iso: string | null) {
+  return iso ? new Date(iso).toLocaleDateString([], { timeZone: 'UTC' }) : '—'
 }
 function fmtDateTime(iso: string | null) {
-  return iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+  return iso ? new Date(iso).toLocaleString([], {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: PRACTICE_TIME_ZONE,
+  }) : '—'
 }
 </script>
 
@@ -274,7 +296,7 @@ function fmtDateTime(iso: string | null) {
         <div>
           <h1 class="text-xl font-semibold text-highlighted">{{ patient.firstName }} {{ patient.lastName }}</h1>
           <p class="text-sm text-muted">
-            DOB {{ fmtDate(patient.dateOfBirth) }}
+            DOB {{ fmtDay(patient.dateOfBirth) }}
             <template v-if="patient.phone"> · {{ patient.phone }}</template>
             <template v-if="patient.email"> · {{ patient.email }}</template>
           </p>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RECALL_MONTHS, type RecallPatient } from '#shared/schemas/recall'
+import { PRACTICE_TIME_ZONE } from '#shared/dates'
 
 definePageMeta({ roles: ['admin', 'front_desk'] })
 
@@ -16,7 +17,8 @@ function monthsAgo(iso: string) {
   return months >= 12 ? `${Math.floor(months / 12)}y ${months % 12}m ago` : `${months}m ago`
 }
 function fmtDate(iso: string) {
-  return new Date(iso).toLocaleDateString()
+  // lastVisitAt is a timestamp, so it has to be read on the practice's clock.
+  return new Date(iso).toLocaleDateString([], { timeZone: PRACTICE_TIME_ZONE })
 }
 function book(p: RecallPatient) {
   navigateTo({

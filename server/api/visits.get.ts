@@ -4,19 +4,17 @@ import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../db'
 import { visits, patients, profiles } from '../db/schema'
 import { serverSupabaseUser } from '#supabase/server'
+import { practiceDateStr, practiceDayBounds } from '#shared/dates'
 
 // Statuses for people who have physically arrived — placed on the board by
 // when they checked in.
 const ARRIVED = ['checked_in', 'in_progress', 'done'] as const
 
-// Local-day [start, end) range for a 'YYYY-MM-DD' string (defaults to today).
+// Practice-day [start, end) range for a 'YYYY-MM-DD' string (defaults to today).
+// Built in the practice's timezone, not the process's: on Vercel the process
+// runs in UTC, which would shift every day boundary by the UTC offset.
 function dayRange(dateStr?: string) {
-  const now = new Date()
-  const parts = dateStr ? dateStr.split('-').map(Number) : []
-  const y = parts[0] ?? now.getFullYear()
-  const m = parts[1] ?? now.getMonth() + 1
-  const d = parts[2] ?? now.getDate()
-  return { start: new Date(y, m - 1, d), end: new Date(y, m - 1, d + 1) }
+  return practiceDayBounds(dateStr ?? practiceDateStr())
 }
 
 export default defineEventHandler(async (event) => {

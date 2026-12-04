@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PatientListItem } from '#shared/schemas/patient'
+import { PRACTICE_TIME_ZONE } from '#shared/dates'
 import type { InsuranceStatus } from '#shared/schemas/insurance'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
@@ -24,8 +25,13 @@ const { data: patients, error, refresh } = await useFetch<PatientListItem[]>('/a
   headers: useRequestHeaders(['cookie']),
 })
 
+/** A timestamp, read on the practice's clock. */
 function fmtDate(iso: string | null) {
-  return iso ? new Date(iso).toLocaleDateString() : '—'
+  return iso ? new Date(iso).toLocaleDateString([], { timeZone: PRACTICE_TIME_ZONE }) : '—'
+}
+/** A date-only value: parsed as UTC midnight, so it must be read back in UTC. */
+function fmtDay(iso: string | null) {
+  return iso ? new Date(iso).toLocaleDateString([], { timeZone: 'UTC' }) : '—'
 }
 function initials(p: PatientListItem) {
   return `${p.firstName[0] ?? ''}${p.lastName[0] ?? ''}`.toUpperCase()
@@ -60,7 +66,7 @@ function initials(p: PatientListItem) {
           <UAvatar :text="initials(p)" size="sm" color="primary" />
           <div class="min-w-0">
             <p class="font-medium text-highlighted truncate">{{ p.firstName }} {{ p.lastName }}</p>
-            <p class="text-sm text-muted">DOB {{ fmtDate(p.dateOfBirth) }}</p>
+            <p class="text-sm text-muted">DOB {{ fmtDay(p.dateOfBirth) }}</p>
           </div>
           <UBadge
             :color="INS_STATUS[p.insuranceStatus].color"

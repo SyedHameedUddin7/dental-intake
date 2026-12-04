@@ -34,6 +34,7 @@
   "include": [
     "tests/**/*.ts",
     "vitest.config.ts",
+    "vitest.utc.config.ts",
     // Handlers pulled in by the tests rely on Nitro's auto-imported globals
     // (defineEventHandler, createError, …), which are declared here.
     ".nuxt/types/nitro.d.ts",

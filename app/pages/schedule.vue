@@ -8,7 +8,7 @@ import {
   type BookingConflict,
 } from '#shared/schemas/appointment'
 import { createPatientSchema, type PatientListItem } from '#shared/schemas/patient'
-import { toLocalDateStr } from '#shared/dates'
+import { PRACTICE_TIME_ZONE, practiceDateStr, toLocalDateStr } from '#shared/dates'
 import { WEEKDAY_LABEL, rangeLabel, type ProviderHours } from '#shared/schemas/providerHours'
 
 definePageMeta({ roles: ['admin', 'front_desk', 'dentist'] })
@@ -20,7 +20,8 @@ const canBook = computed(() => ['admin', 'front_desk'].includes(profile.value?.r
 
 // Local date parts, never toISOString() — see the note in #shared/dates.
 const toDateStr = toLocalDateStr
-const today = toDateStr(new Date())
+// "Today" on the practice's calendar, so SSR (UTC on Vercel) and the browser agree.
+const today = practiceDateStr()
 const selectedDate = ref(today)
 const isToday = computed(() => selectedDate.value === today)
 
@@ -41,8 +42,12 @@ const dayLabel = computed(() =>
     day: 'numeric',
   }),
 )
+/** A date-only value: parsed as UTC midnight, so it must be read back in UTC. */
+function fmtDay(iso: string) {
+  return iso ? new Date(iso).toLocaleDateString([], { timeZone: 'UTC' }) : ''
+}
 function fmtTime(iso: string) {
-  return iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+  return iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: PRACTICE_TIME_ZONE }) : ''
 }
 
 // Live updates: any visit change (new booking, check-in, cancel) refreshes.
@@ -352,7 +357,7 @@ async function book() {
                   @click="pickPatient(p)"
                 >
                   {{ p.firstName }} {{ p.lastName }}
-                  <span class="text-muted text-xs">· DOB {{ new Date(p.dateOfBirth).toLocaleDateString() }}</span>
+                  <span class="text-muted text-xs">· DOB {{ fmtDay(p.dateOfBirth) }}</span>
                 </button>
               </div>
               <div v-if="!creatingPatient" class="mt-2 flex items-center gap-2">
