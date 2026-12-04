@@ -4,6 +4,7 @@ import { intakeSchema } from '#shared/schemas/intake'
 import type { SummaryResult } from '#shared/schemas/summary'
 import type { PatientMatch } from '#shared/schemas/patient'
 import { VOICE_STATUS_NOTE, type VoiceResult } from '#shared/schemas/voice'
+import { PRACTICE_TIME_ZONE } from '#shared/dates'
 
 definePageMeta({ roles: ['admin', 'front_desk'] })
 
@@ -254,6 +255,11 @@ async function transcribe(blob: Blob) {
     transcribing.value = false
   }
 }
+/** A visit timestamp in the patient-match suggestion, on the practice's clock. */
+function fmtVisitDay(iso: string) {
+  return new Date(iso).toLocaleDateString([], { timeZone: PRACTICE_TIME_ZONE })
+}
+
 </script>
 
 <template>
@@ -354,7 +360,7 @@ async function transcribe(blob: Blob) {
       :actions="[{ label: 'Load history', color: 'info', onClick: () => loadPatient(suggestion!) }]"
     >
       <template #description>
-        {{ suggestion.visitCount }} previous visit{{ suggestion.visitCount === 1 ? '' : 's' }}<template v-if="suggestion.lastVisitAt">, last on {{ new Date(suggestion.lastVisitAt).toLocaleDateString() }}</template>. Load their history instead of starting from scratch?
+        {{ suggestion.visitCount }} previous visit{{ suggestion.visitCount === 1 ? '' : 's' }}<template v-if="suggestion.lastVisitAt">, last on {{ fmtVisitDay(suggestion.lastVisitAt) }}</template>. Load their history instead of starting from scratch?
       </template>
     </UAlert>
 

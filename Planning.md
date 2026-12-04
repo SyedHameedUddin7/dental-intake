@@ -71,6 +71,62 @@ Each was invisible in review and surfaced only by running something:
    index expression requires IMMUTABLE.
 4. **Nothing under `tests/` was being type-checked.**
 
+## Phase 4 — pre-demo fixes
+
+- [x] **Timezone correctness on the server** — see below
+- [x] **One database connection per serverless instance** — postgres-js defaults to a pool of
+      ten, and each warm Vercel instance has its own. `max: 1` matches the runtime's shape
+- [x] **`useProfile` reads `sub`, not `id`** — `useSupabaseUser()` is the JWT payload in
+      @nuxtjs/supabase v2, so the cache check never matched; the cached profile is now cleared
+      on sign-out so a second user in the same tab never sees the first one's nav
+- [x] **`/` sends staff to the board** — the unprovisioned-user alert is unchanged
+
+### The timezone bug, and why the tests missed it
+
+**What was wrong.** The booking rules and both day-range helpers decided "which day" and "what
+time of day" from the *process's* local clock — `getHours()`, `getDay()`, `new Date(y, m, d)`.
+That is correct on a laptop in Boston. Vercel runs functions in UTC and reserves the `TZ`
+variable, so it cannot be set there. In December that is a five-hour shift:
+
+| Action | Practice clock | Server read it as | Result |
+| --- | --- | --- | --- |
+| Book 1pm | 13:00 | 18:00 | **Refused** — after the 17:00 close |
+| Book 8am | 08:00 | 13:00 | **Accepted** — before the 09:00 open |
+| Open the board at 7pm | still today | already tomorrow | Day rolled over five hours early |
+
+**Why the tests missed it.** `vitest.config.ts` pins `TZ=America/New_York`. Every server-side
+local-time call therefore agreed with the practice, because the test process sat in the practice's
+zone. The suite asserted the behaviour of a server that does not exist. The pin itself is not the
+mistake — it keeps a laptop in Berlin honest — but it is only half the picture, and the missing
+half was the deployed one.
+
+This is the second time a green test has proved less than it appeared to in this project, after
+the double-booking catch that was dead code. Both were found by changing the environment the code
+runs in rather than by reading it.
+
+**The fix.** `shared/dates.ts` gained `PRACTICE_TIME_ZONE` and four helpers that read a named zone
+through `Intl.DateTimeFormat` instead of the ambient one: `zonedParts`, `zonedInstant`,
+`practiceDateStr`, `practiceDayBounds`. `visits.get.ts`, `appointments.get.ts`,
+`checkWorkingHours` and `minutesFromMidnight` go through them, as do "today" and the rendered
+times on every page that shows a timestamp during SSR.
+
+`tests/utc/` runs the same rules under `TZ=UTC` via `vitest.utc.config.ts`, and `npm test` runs
+both suites. Against the pre-fix code 8 of its 19 tests fail with exactly the symptoms above. Its
+first assertion is that the process really is in UTC, so a config change cannot quietly return it
+to proving nothing. It also covers both DST transitions and a summer date, because a fix that
+hard-coded −5 would pass in December and fail in July.
+
+**A second bug found on the way.** Dates of birth rendered a day early in the browser.
+`new Date('1987-03-14')` is parsed as UTC midnight, and formatting that on a Boston clock gives
+the 13th. The same `fmtDate` was being used for date-only columns and for timestamps, which need
+opposite treatment — a timestamp is an instant and needs a zone to be read in, a `date` column is
+a calendar day with neither.
+
+**Known limit.** The UTC suite covers the shared helpers, not the handlers end to end: the
+integration tests still run pinned to New York. `visits.get.ts` and `appointments.get.ts` now do
+nothing but delegate to `practiceDayBounds`, which is covered, so the remaining risk is small —
+but it is not zero, and a UTC integration run would close it.
+
 ## Migrations
 
 `0000` schema · `0001` auth FK + profile trigger · `0002` RLS policies · `0003` visits realtime ·

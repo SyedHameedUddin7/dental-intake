@@ -7,8 +7,25 @@ export const useProfile = () => {
   const missingProfile = useState<boolean>('profile-missing', () => false)
   const requestFetch = useRequestFetch()
 
+  /**
+   * Drop the cached profile.
+   *
+   * `useState` lives for the lifetime of the tab, not the session, so without
+   * this the previous user's role is still in memory when the next one signs
+   * in — and the nav renders from it before /api/me answers. Every API call is
+   * still checked server-side, so this is about not showing somebody an admin
+   * nav they cannot use, rather than about access.
+   */
+  const clearProfile = () => {
+    profile.value = null
+    missingProfile.value = false
+  }
+
   const fetchProfile = async () => {
-    const uid = user.value?.id
+    // `useSupabaseUser()` is the JWT payload in @nuxtjs/supabase v2, so the
+    // user id is `sub`. It was reading `.id`, which is always undefined here —
+    // the cache check could never match and every call refetched.
+    const uid = user.value?.sub
     // Cache hit: same user we already loaded. Otherwise always hit the server,
     // which is the real source of auth (the session cookie), not the client user ref.
     if (uid && profile.value?.id === uid) return profile.value
@@ -31,5 +48,5 @@ export const useProfile = () => {
   // Refetch whenever the authenticated user resolves or switches.
   watch(user, () => { fetchProfile() }, { immediate: true })
 
-  return { profile, missingProfile, fetchProfile }
+  return { profile, missingProfile, fetchProfile, clearProfile }
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { zonedParts } from '../dates'
 
 // Appointment lengths the front desk can pick, in minutes.
 export const APPOINTMENT_DURATIONS = [15, 30, 45, 60, 90] as const
@@ -9,9 +10,8 @@ export const DEFAULT_DURATION_MINUTES: AppointmentDuration = 30
 // whole practice: per-dentist working hours would need their own table, and
 // this is enough to keep bookings inside the working day.
 //
-// These are local hours. The board and schedule already build their day
-// boundaries from local date parts, so the server is assumed to run in the
-// practice's own timezone.
+// These are hours on the practice's clock (PRACTICE_TIME_ZONE in shared/dates),
+// read the same way whatever timezone the server process runs in.
 export const CLINIC_OPEN_HOUR = 9
 export const CLINIC_CLOSE_HOUR = 17
 
@@ -41,9 +41,10 @@ export function rangesOverlap(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date
   return aStart < bEnd && bStart < aEnd
 }
 
-/** Local minutes from midnight. Local, because the practice's day is local. */
+/** Minutes from midnight on the practice's clock, not the server's. */
 export function minutesFromMidnight(d: Date) {
-  return d.getHours() * 60 + d.getMinutes()
+  const p = zonedParts(d)
+  return p.hour * 60 + p.minute
 }
 
 export type WorkingHoursDay = { weekday: number; startMinute: number; endMinute: number }
@@ -73,13 +74,16 @@ export function checkWorkingHours(params: {
   const endMinute = minutesFromMidnight(end)
   // An appointment that runs past midnight can't be judged by minute-of-day
   // alone — its end minute wraps and would compare as "early".
-  const spillsPastMidnight = end.getDate() !== startsAt.getDate()
+  const startDay = zonedParts(startsAt)
+  const endDay = zonedParts(end)
+  const spillsPastMidnight = endDay.day !== startDay.day || endDay.month !== startDay.month
+  const weekday = startDay.weekday
 
   if (providerHours.length) {
     const who = params.providerName ?? 'That dentist'
-    const day = providerHours.find((h) => h.weekday === startsAt.getDay())
+    const day = providerHours.find((h) => h.weekday === weekday)
     if (!day) {
-      return { ok: false, reason: `${who} does not work on ${weekdayLabel(startsAt.getDay())}s` }
+      return { ok: false, reason: `${who} does not work on ${weekdayLabel(weekday)}s` }
     }
     if (startMinute < day.startMinute || spillsPastMidnight || endMinute > day.endMinute) {
       return {

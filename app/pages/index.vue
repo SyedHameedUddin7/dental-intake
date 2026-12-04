@@ -1,11 +1,25 @@
 <script setup lang="ts">
 const user = useSupabaseUser()
 const supabase = useSupabaseClient()
-const { profile, missingProfile, fetchProfile } = useProfile()
+const { profile, missingProfile, fetchProfile, clearProfile } = useProfile()
 await fetchProfile()
+
+// Staff land on the board rather than on a menu they would click through every
+// time. Done after fetchProfile so the decision is made on the server's answer,
+// not on a half-loaded client state, and during setup so SSR redirects outright
+// instead of painting this page first.
+//
+// Anyone WITHOUT a profile falls through to the alert below, which is the whole
+// reason this page still exists: they are authenticated but unprovisioned, and
+// every role-gated page would bounce them straight back here.
+if (profile.value) {
+  // `replace` so the back button does not land on a page that redirects again.
+  await navigateTo('/board', { replace: true })
+}
 
 async function signOut() {
   await supabase.auth.signOut()
+  clearProfile()
   navigateTo('/login')
 }
 

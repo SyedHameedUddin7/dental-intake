@@ -24,9 +24,14 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts', 'tests/integration/**/*.test.ts'],
     // Playwright specs live in tests/e2e and are driven by its own runner.
     exclude: ['tests/e2e/**', 'node_modules/**'],
-    // The booking rules are defined in the practice's LOCAL time, so a test
-    // run in a different zone would assert different wall-clock behaviour.
-    // Pinning this keeps CI, a laptop in Boston and a laptop in Berlin honest.
+    // Pinned so CI, a laptop in Boston and a laptop in Berlin agree.
+    //
+    // Note what this does NOT prove. Pinning the process to the practice's own
+    // zone is what hid the timezone bug: every server-side getHours() and
+    // new Date(y, m, d) agreed with the practice because the test process sat
+    // in the same zone, while Vercel runs in UTC and reserves TZ. The rules
+    // are asserted in the deployed zone by vitest.utc.config.ts, and `npm test`
+    // runs both.
     env: { TZ: 'America/New_York' },
     // The integration suites share one database and TRUNCATE it in beforeAll,
     // so running two files at once lets one wipe the other's fixtures. The

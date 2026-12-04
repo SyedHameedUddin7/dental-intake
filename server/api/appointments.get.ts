@@ -5,17 +5,14 @@ import { db } from '../db'
 import { visits, patients, profiles } from '../db/schema'
 import type { Appointment } from '#shared/schemas/appointment'
 import { serverSupabaseUser } from '#supabase/server'
+import { practiceDateStr, practiceDayBounds } from '#shared/dates'
 
 const CAN_VIEW = ['admin', 'front_desk', 'dentist']
 
-// Local-day [start, end) for a 'YYYY-MM-DD' string (defaults to today).
+// Practice-day [start, end) for a 'YYYY-MM-DD' string (defaults to today), in
+// the practice's timezone rather than the process's (UTC on Vercel).
 function dayRange(dateStr?: string) {
-  const now = new Date()
-  const parts = dateStr ? dateStr.split('-').map(Number) : []
-  const y = parts[0] ?? now.getFullYear()
-  const m = parts[1] ?? now.getMonth() + 1
-  const d = parts[2] ?? now.getDate()
-  return { start: new Date(y, m - 1, d), end: new Date(y, m - 1, d + 1) }
+  return practiceDayBounds(dateStr ?? practiceDateStr())
 }
 
 export default defineEventHandler(async (event): Promise<Appointment[]> => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const user = useSupabaseUser()
 const supabase = useSupabaseClient()
-const { profile } = useProfile()
+const { profile, clearProfile } = useProfile()
 const route = useRoute()
 
 const role = computed(() => profile.value?.role ?? null)
@@ -28,6 +28,8 @@ const roleColor: Record<string, 'primary' | 'success' | 'info' | 'neutral'> = {
 
 async function signOut() {
   await supabase.auth.signOut()
+  // Before navigating: the cached profile outlives the session otherwise.
+  clearProfile()
   navigateTo('/login')
 }
 </script>

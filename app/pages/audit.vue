@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { AuditEntry, AuditActionType, AuditPage } from '#shared/schemas/audit'
+import { PRACTICE_TIME_ZONE } from '#shared/dates'
 
 definePageMeta({ roles: ['admin'] })
 
@@ -74,7 +75,11 @@ const actionMeta: Record<AuditActionType, { color: 'neutral' | 'success' | 'info
 }
 
 function fmt(iso: string) {
-  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  // Rendered during SSR too, where the process runs in UTC on Vercel. Without
+  // an explicit zone the server and the browser disagree by the UTC offset.
+  return new Date(iso).toLocaleString([], {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: PRACTICE_TIME_ZONE,
+  })
 }
 function detail(e: AuditEntry) {
   if (!e.metadata) return ''
